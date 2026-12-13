@@ -20,6 +20,9 @@ function terminalTheme(host, dark) {
     background, foreground, cursor: foreground, cursorAccent: background,
     selectionBackground: style.getPropertyValue('--selection').trim(),
     selectionForeground: foreground,
+    scrollbarSliderBackground: style.getPropertyValue('--scroll-thumb').trim(),
+    scrollbarSliderHoverBackground: style.getPropertyValue('--scroll-hover').trim(),
+    scrollbarSliderActiveBackground: style.getPropertyValue('--scroll-active').trim(),
     ...Object.fromEntries((dark ? ansiDark : ansiLight).map((color, i) => [ansiKeys[i], color])),
   };
 }

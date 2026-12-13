@@ -1,9 +1,10 @@
 import { render } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { Eye, EyeOff, FolderOpen, SquareCode, Terminal, X } from 'lucide-preact';
+import { Eye, EyeOff, Files, FolderOpen, Save, SquareCode, Terminal, X } from 'lucide-preact';
 import { fileURL, request } from './api.js';
 import { EditorPane } from './editor.jsx';
 import { Explorer } from './explorer.jsx';
+import { Splitter } from './splitter.jsx';
 import { TerminalPane } from './terminal.jsx';
 import './style.css';
 
@@ -91,12 +92,27 @@ function updateSet(setter, path, present) {
 function revealActiveTab(strip) {
   const tab = strip?.querySelector('[data-current]');
   if (!tab) return null;
+  const gap = 16; // Keep the selected label clear of the overflow fades, where possible.
   const left = tab.offsetLeft - strip.scrollLeft;
   const right = left + tab.offsetWidth;
-  if (left < 0) strip.scrollLeft += left;
-  else if (right > strip.clientWidth) strip.scrollLeft += right - strip.clientWidth;
+  if (left < gap) strip.scrollLeft += left - gap;
+  else if (right > strip.clientWidth - gap) strip.scrollLeft += right - strip.clientWidth + gap;
   return tab.querySelector('.tab-name');
 }
+
+function TabRow({ path, label, active, dirty, saving, select, close, mobile }) {
+  return <div class={mobile ? 'open-file-row' : 'file-tab'} data-current={active ? '' : undefined}>
+    <button type="button" class="tab-name ghost" aria-current={active ? 'true' : undefined} title={path} onClick={select}>
+      {dirty && <><span class="tab-dirty" aria-hidden="true" /><span class="visually-hidden">未保存：</span></>}
+      <span>{label}</span>
+    </button>
+    <button type="button" class="tab-close icon-button ghost" disabled={saving} aria-label={`关闭 ${path}`} title="关闭文件" onClick={close}>
+      <X aria-hidden="true" />
+    </button>
+  </div>;
+}
+
+const nativePopover = 'showPopover' in HTMLElement.prototype;
 
 function Workspace({ authenticated, api, checkSession }) {
   const [files, setFiles] = useState([]);
@@ -110,8 +126,13 @@ function Workspace({ authenticated, api, checkSession }) {
   const [terminal, setTerminal] = useState(true);
   const [isNarrow, setIsNarrow] = useState(() => matchMedia(narrowWorkspace).matches);
   const [saveSlot, setSaveSlot] = useState(null);
+  const [treeWidth, setTreeWidth] = useState(21);
+  const [editorHeight, setEditorHeight] = useState(58);
+  const [fallbackList, setFallbackList] = useState(false);
   const loading = useRef(null);
   const tabs = useRef(null);
+  const filesList = useRef(null);
+  const listToggle = useRef(null);
   const fileToggle = useRef(null);
   const drawerClose = useRef(null);
   const nameCounts = new Map();
@@ -141,7 +162,7 @@ function Workspace({ authenticated, api, checkSession }) {
     const onResize = () => {
       if (!narrow.matches) {
         if (document.activeElement === drawerClose.current) {
-          drawerClose.current.parentElement.querySelector('.file-row:not(:disabled)')?.focus({ preventScroll: true });
+          drawerClose.current.closest('.explorer')?.querySelector('.file-row:not(:disabled)')?.focus({ preventScroll: true });
         }
         setDrawerOpen(false);
       }
@@ -151,7 +172,65 @@ function Workspace({ authenticated, api, checkSession }) {
     return () => narrow.removeEventListener('change', onResize);
   }, [drawerOpen]);
   useEffect(() => () => loading.current?.abort(), []);
-  useLayoutEffect(() => { revealActiveTab(tabs.current); }, [active]);
+  useLayoutEffect(() => {
+    const strip = tabs.current;
+    const frame = strip.parentElement;
+    function update() {
+      frame.toggleAttribute('data-more-left', strip.scrollLeft > 1);
+      frame.toggleAttribute('data-more-right', strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 1);
+    }
+    function wheel(event) {
+      if (event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) > 0 || !event.deltaY) return;
+      const start = strip.scrollLeft;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1;
+      strip.scrollLeft += event.deltaY * unit;
+      if (strip.scrollLeft !== start) event.preventDefault();
+    }
+    update();
+    const observer = new ResizeObserver(() => {
+      if (strip.clientWidth) revealActiveTab(strip);
+      update();
+    });
+    observer.observe(strip);
+    strip.addEventListener('scroll', update, { passive: true });
+    strip.addEventListener('wheel', wheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      strip.removeEventListener('scroll', update);
+      strip.removeEventListener('wheel', wheel);
+    };
+  }, [files.length]);
+  useLayoutEffect(() => { if (!isNarrow) revealActiveTab(tabs.current); }, [active, isNarrow]);
+
+  function hideFilesList(returnFocus = false) {
+    if (nativePopover) {
+      if (filesList.current?.matches(':popover-open')) filesList.current.hidePopover();
+    } else setFallbackList(false);
+    if (returnFocus) listToggle.current?.focus({ preventScroll: true });
+  }
+
+  useLayoutEffect(() => {
+    if (!authenticated || !isNarrow || drawerOpen) hideFilesList();
+  }, [authenticated, isNarrow, drawerOpen]);
+
+  useEffect(() => {
+    if (!fallbackList) return;
+    function outside(event) {
+      if (!filesList.current?.contains(event.target) && !listToggle.current?.contains(event.target)) hideFilesList();
+    }
+    function escape(event) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        hideFilesList(true);
+      }
+    }
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [fallbackList]);
 
   function cancelRead() {
     loading.current?.abort();
@@ -166,8 +245,7 @@ function Workspace({ authenticated, api, checkSession }) {
     setDrawerOpen(false);
     requestAnimationFrame(() => {
       if (!fileToggle.current?.getClientRects().length) return;
-      const tab = !cancel && revealActiveTab(tabs.current);
-      (tab || fileToggle.current).focus({ preventScroll: true });
+      (cancel ? fileToggle.current : listToggle.current)?.focus({ preventScroll: true });
     });
   }
 
@@ -224,21 +302,49 @@ function Workspace({ authenticated, api, checkSession }) {
   }
 
   function closeFile(path) {
-    if (saving.has(path)) return;
-    if (dirty.has(path) && !window.confirm(`关闭 ${path} 并丢弃未保存的修改？`)) return;
+    if (saving.has(path)) return false;
+    if (dirty.has(path) && !window.confirm(`关闭 ${path} 并丢弃未保存的修改？`)) return false;
     const index = files.findIndex((file) => file.path === path);
     const rest = files.filter((file) => file.path !== path);
     setFiles(rest);
     reportDirty(path, false);
     if (active === path) setActive(rest[Math.min(index, rest.length - 1)]?.path ?? null);
-    requestAnimationFrame(() => {
-      (tabs.current?.querySelector('[aria-current]') || tabs.current)?.focus({ preventScroll: true });
+    return true;
+  }
+
+  function renderTabs(mobile) {
+    return files.map(({ path }) => {
+      const name = path.split('/').at(-1);
+      const parent = path.slice(0, path.lastIndexOf('/') + 1) || '/';
+      return <TabRow key={path} path={path} label={nameCounts.get(name) > 1 ? `${name} · ${parent}` : name}
+        active={active === path} dirty={dirty.has(path)} saving={saving.has(path)} mobile={mobile}
+        select={() => {
+          selectFile(path);
+          if (mobile) hideFilesList(true);
+        }} close={() => {
+          if (!closeFile(path)) return;
+          requestAnimationFrame(() => {
+            const group = mobile ? filesList.current : tabs.current;
+            const target = mobile ? group?.querySelector('[aria-current]') || group?.querySelector('.open-files-title') : revealActiveTab(group) || group;
+            target?.focus({ preventScroll: true });
+          });
+        }} />;
     });
   }
 
   useEffect(() => {
     const media = matchMedia(narrowWorkspace);
-    const update = () => setIsNarrow(media.matches);
+    const update = () => {
+      const focused = document.activeElement;
+      if (!media.matches && (focused === listToggle.current || filesList.current?.contains(focused))) {
+        requestAnimationFrame(() => {
+          (revealActiveTab(tabs.current) || tabs.current)?.focus({ preventScroll: true });
+        });
+      } else if (media.matches && tabs.current?.contains(focused)) {
+        requestAnimationFrame(() => listToggle.current?.focus({ preventScroll: true }));
+      }
+      setIsNarrow(media.matches);
+    };
     update();
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
@@ -257,43 +363,49 @@ function Workspace({ authenticated, api, checkSession }) {
       setMobilePane('terminal');
     }
   }
-  return <div class="workspace" hidden={!authenticated} data-mobile-pane={pane}>
+  return <div class="workspace" hidden={!authenticated} data-mobile-pane={pane}
+    style={{ '--tree-width': `${treeWidth}%`, '--editor-height': `${editorHeight}%` }}>
     <div class="workbench-strip" inert={drawerOpen}>
       <button type="button" class="pane-switch icon-button raised" ref={fileToggle} aria-label="显示文件" title="显示文件"
         aria-haspopup="dialog" aria-expanded={drawerOpen} aria-controls="file-explorer" onClick={() => {
           setFileError('');
           setDrawerOpen(true);
         }}><FolderOpen aria-hidden="true" /></button>
-      <div class="file-tabs" ref={tabs} tabIndex={-1} role="group" aria-label="打开的文件">
-        {files.map(({ path }) => {
-          const name = path.split('/').at(-1);
-          const parent = path.slice(0, path.lastIndexOf('/') + 1) || '/';
-          return <div class="file-tab" key={path} data-current={active === path ? '' : undefined}>
-            <button type="button" class="tab-name ghost" aria-current={active === path ? 'true' : undefined} title={path}
-              onClick={() => selectFile(path)}>
-              {dirty.has(path) && <><span class="tab-dirty" aria-hidden="true" /><span class="visually-hidden">未保存：</span></>}
-              <span>{name}{nameCounts.get(name) > 1 && ` · ${parent}`}</span>
-            </button>
-            <button type="button" class="tab-close icon-button ghost" disabled={saving.has(path)} aria-label={`关闭 ${path}`}
-              title="关闭文件" onClick={() => closeFile(path)}><X aria-hidden="true" /></button>
-          </div>;
-        })}
+      <div class="tab-strip">
+        <div class="file-tabs" ref={tabs} tabIndex={-1} role="group" aria-label="打开的文件">{!isNarrow && renderTabs(false)}</div>
       </div>
-      <div class="save-slot" ref={setSaveSlot} />
+      <div class="mobile-file-name" title={active ?? undefined}>{active?.split('/').at(-1)}</div>
+      <div class="save-slot" ref={setSaveSlot}>
+        {isNarrow && !active && <button type="button" class="primary raised" disabled><Save aria-hidden="true" />保存</button>}
+      </div>
+      <button type="button" class="open-files-toggle raised icon-button" ref={listToggle} aria-label="打开的文件" title="打开的文件"
+        popovertarget={nativePopover ? 'open-files' : undefined} aria-controls="open-files"
+        aria-expanded={nativePopover ? undefined : fallbackList}
+        onClick={nativePopover ? undefined : () => setFallbackList(!fallbackList)}><Files aria-hidden="true" /></button>
+      <section id="open-files" ref={filesList} class="open-files" aria-labelledby="open-files-title"
+        popover={nativePopover ? 'auto' : undefined} hidden={!nativePopover && !fallbackList}>
+        <h2 id="open-files-title" class="open-files-title" tabIndex={-1}>打开的文件</h2>
+        {isNarrow && (files.length ? renderTabs(true) : <p class="notice">没有打开的文件</p>)}
+      </section>
     </div>
     {drawerOpen && <div class="drawer-backdrop" aria-hidden="true" onClick={() => closeDrawer()} />}
     <aside id="file-explorer" class="explorer" data-open={drawerOpen ? '' : undefined} aria-label="文件浏览器"
       role={drawerOpen ? 'dialog' : undefined} aria-modal={drawerOpen ? 'true' : undefined} onKeyDown={onDrawerKey}>
-      {drawerOpen && <button type="button" class="drawer-close raised icon-button" ref={drawerClose} aria-label="关闭文件侧栏"
-        onClick={() => closeDrawer()}><X aria-hidden="true" /></button>}
+      <header class="explorer-header">
+        <h2>文件</h2>
+        {drawerOpen && <button type="button" class="drawer-close raised icon-button" ref={drawerClose} aria-label="关闭文件侧栏"
+          onClick={() => closeDrawer()}><X aria-hidden="true" /></button>}
+      </header>
       <Explorer api={api} authenticated={authenticated} openFile={openFile} active={active} pending={pending} fileError={fileError} />
     </aside>
-    <main class="workbench" inert={drawerOpen}>
-      <div class="editor-area">
+    {!isNarrow && <Splitter vertical label="文件栏宽度" controls="file-explorer" value={treeWidth} min={15} max={44} onResize={setTreeWidth} />}
+    <main class="workbench" inert={drawerOpen} data-split={terminal && !isNarrow ? '' : undefined}>
+      <div class="editor-area" id="editor-area">
         {!files.length && <div class="editor-empty">选择一个文件</div>}
         {files.map((file) => <EditorPane key={file.path} file={file} active={active === file.path} api={api}
           onDirty={reportDirty} onSaving={reportSaving} saveSlot={saveSlot} pane={pane} showEditor={() => setMobilePane('editor')} />)}
       </div>
+      {terminal && !isNarrow && <Splitter label="编辑区高度" controls="editor-area" value={editorHeight} min={25} max={72} onResize={setEditorHeight} />}
       {authenticated && terminal && <TerminalPane onDisconnect={checkSession} />}
     </main>
     <button type="button" class="terminal-toggle icon-button raised" inert={drawerOpen} data-visible={terminalVisible ? '' : undefined}
