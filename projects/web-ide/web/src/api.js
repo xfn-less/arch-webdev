@@ -5,7 +5,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function request(path, { method = 'GET', body, signal } = {}) {
+export async function request(path, { method = 'GET', body, raw, signal } = {}) {
   let response;
   try {
     response = await fetch(path, {
@@ -14,8 +14,9 @@ export async function request(path, { method = 'GET', body, signal } = {}) {
       // Fetch's CORS mode preserves Origin on writes under Referrer-Policy: no-referrer.
       mode: 'cors',
       cache: 'no-store',
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: raw !== undefined ? { 'Content-Type': 'application/octet-stream' }
+        : body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
       signal,
     });
   } catch (error) {
@@ -26,7 +27,8 @@ export async function request(path, { method = 'GET', body, signal } = {}) {
     const problem = await response.json().catch(() => null);
     throw new ApiError(response.status, problem?.error || `请求失败（${response.status}）。`);
   }
-  return response.status === 204 ? undefined : response.json();
+  if (method === 'HEAD' || response.status === 204 || raw !== undefined) return;
+  return response.json();
 }
 
 export function fileURL(action, path) {

@@ -61,7 +61,7 @@ func (g *Gate) CheckRequest(next http.Handler) http.Handler {
 	if g.secure {
 		wsScheme = "wss"
 	}
-	csp := "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+	csp := "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; " +
 		"connect-src 'self' " + wsScheme + "://" + g.host + "; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", csp)

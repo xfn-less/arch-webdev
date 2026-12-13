@@ -356,7 +356,7 @@ button.open-files-toggle:has(+ .open-files:popover-open) svg { rotate: 180deg; }
   margin-block: auto;
   block-size: var(--control-size);
   z-index: 1;
-  background: linear-gradient(to right, transparent, var(--tab-cover) .55rem);
+  background: color-mix(in srgb, var(--tab-cover) 97%, transparent);
 }
 @media (hover: hover) and (pointer: fine) {
   .file-tab:not(:hover):not(:focus-within) .tab-close { opacity: 0; pointer-events: none; }
@@ -384,7 +384,13 @@ button.open-files-toggle:has(+ .open-files:popover-open) svg { rotate: 180deg; }
   padding-inline: .65rem;
 }
 .explorer-header h2 { font-size: .8rem; font-weight: 650; color: var(--muted); }
-.explorer-scroll { flex: 1; min-block-size: 0; overflow: auto; padding: 0 .375rem .375rem; overscroll-behavior: contain; }
+.explorer-actions { display: flex; gap: .25rem; }
+.explorer-actions > button { touch-action: manipulation; }
+.explorer-actions > button[aria-disabled="true"] { cursor: progress; opacity: .65; }
+.explorer-transfer { flex: none; max-block-size: 32%; overflow: auto; background: var(--paper); }
+.explorer-scroll { display: flex; flex-direction: column; flex: 1; min-block-size: 0; overflow: auto; padding: 0 .375rem .375rem; overscroll-behavior: contain; }
+.explorer-root-space { flex: 1; min-block-size: .5rem; }
+.explorer-header[data-root-drop] { outline: 1px dashed var(--focus); outline-offset: -2px; }
 .explorer-error {
   position: absolute;
   inset: auto .375rem max(.375rem, env(safe-area-inset-bottom));
@@ -395,6 +401,20 @@ button.open-files-toggle:has(+ .open-files:popover-open) svg { rotate: 180deg; }
   border-radius: var(--control-radius);
   box-shadow: var(--raised-key-shadow);
 }
+.explorer-drop {
+  position: absolute;
+  inset: auto .5rem max(.5rem, env(safe-area-inset-bottom));
+  display: flex;
+  gap: .45rem;
+  z-index: 1;
+  pointer-events: none;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px dashed var(--focus);
+  border-radius: var(--control-radius);
+}
+.explorer:has(.explorer-drop) .explorer-scroll { outline: 1px dashed var(--focus); outline-offset: -2px; }
+button.file-row[data-drop-target] { color: var(--ink); background: var(--selected); border-color: var(--focus); }
 .drawer-backdrop, button.drawer-close { display: none; }
 .file-list { list-style: none; margin: 0; padding: 0; }
 .file-row, .tree-note { --indent: min(30%, calc(var(--depth, 0) * .72rem)); }
@@ -462,8 +482,25 @@ button.file-row[aria-current]:active {
   position: relative;
   z-index: 1;
   background: var(--paper);
-  box-shadow: var(--editor-elevation);
+  box-shadow: -4px 0 8px -5px var(--editor-shadow);
 }
+/* Draw the lower shadow only outside the notch, instead of painting over it. */
+.editor-area::after {
+  content: '';
+  position: absolute;
+  inset: 100% 0 auto;
+  block-size: .55rem;
+  pointer-events: none;
+  background: linear-gradient(var(--editor-shadow), transparent);
+  --gap-right: calc(var(--notch-right) - var(--notch-joint));
+  --gap-left: calc(var(--notch-right) + var(--notch-width) + var(--notch-joint));
+  mask-image: linear-gradient(to left, #000 0 calc(var(--gap-right) - .35rem),
+    transparent var(--gap-right) var(--gap-left), #000 calc(var(--gap-left) + .35rem));
+}
+.media-pane { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: auto; padding: .5rem; }
+.media-pane :is(img, video, audio) { display: block; min-inline-size: 0; max-inline-size: 100%; }
+.media-pane :is(img, video) { max-block-size: 100%; object-fit: contain; }
+.media-error { text-align: center; }
 .editor-empty { flex: 1; display: grid; place-content: center; padding: 1rem; color: var(--muted); }
 .editor-host { flex: 1; min-block-size: 0; min-inline-size: 0; }
 .editor-host .cm-editor { block-size: 100%; color: var(--ink); }
@@ -514,18 +551,23 @@ button.file-row[aria-current]:active {
 .conflict button { justify-self: start; text-align: start; }
 .conflict textarea { block-size: 5.5rem; padding: .4rem; font-family: var(--mono); resize: vertical; }
 
-/* One control at the seam, moved beside the keys on narrow screens when expanded. */
-.workbench { position: relative; isolation: isolate; }
+/* One notch at the same seam in both layouts, up or down. */
+.workbench {
+  position: relative;
+  isolation: isolate;
+  --notch-right: calc(var(--scroll-vertical) + .5rem);
+  --notch-width: calc(var(--control-size) + .45rem);
+  --notch-joint: .5rem;
+}
 .terminal-toggle-slot { position: relative; z-index: 3; flex: 0 0 0; }
 button.terminal-toggle {
   position: absolute;
-  inset: auto calc(var(--scroll-vertical) + .5rem) 0 auto;
-  inline-size: calc(var(--control-size) + .45rem);
-  --joint: .5rem;
+  inset: auto var(--notch-right) -1px auto;
+  inline-size: var(--notch-width);
   background: var(--rail);
   border: 0;
-  border-radius: var(--joint) var(--joint) 0 0;
-  box-shadow: 0 6px var(--rail);
+  border-radius: var(--notch-joint) var(--notch-joint) 0 0;
+  box-shadow: none;
   outline-offset: -3px;
   touch-action: manipulation;
   pointer-events: none;
@@ -541,11 +583,10 @@ button.terminal-toggle {
   content: '';
   position: absolute;
   inset-block-end: 0;
-  inline-size: var(--joint);
-  block-size: var(--joint);
+  inline-size: var(--notch-joint);
+  block-size: var(--notch-joint);
   pointer-events: none;
-  background: radial-gradient(circle at var(--corner) 0, transparent calc(var(--joint) - .5px), var(--rail) var(--joint));
-  box-shadow: 0 6px var(--rail);
+  background: radial-gradient(circle at var(--corner) 0, transparent calc(var(--notch-joint) - .5px), var(--rail) var(--notch-joint));
 }
 .terminal-toggle::before { right: 100%; --corner: 0%; }
 .terminal-toggle::after { left: 100%; --corner: 100%; }
@@ -557,7 +598,7 @@ button.terminal-toggle:is(:hover, :active) { background: var(--rail); color: var
 .terminal-status { flex: 1; min-inline-size: 0; padding-inline: .3rem; color: var(--muted); font-size: .8rem; }
 button.terminal-restart { outline-offset: -2px; }
 .terminal-host { flex: 1; min-block-size: 0; overflow: hidden; background: var(--rail); }
-.terminal-host[data-compact] { flex: 0 0 44px; }
+.terminal-host[data-compact] { flex: 0 0 var(--compact-height, 44px); }
 .terminal-host > .xterm { block-size: 100%; }
 .terminal-host .xterm .xterm-viewport,
 .terminal-host .xterm .composition-view { color: inherit; background: var(--rail); }
@@ -574,10 +615,13 @@ button.terminal-restart { outline-offset: -2px; }
 }
 .aux-keys::-webkit-scrollbar { display: none; }
 .aux-keys button { flex: none; font-family: var(--mono); }
+.terminal-font { display: flex; flex: none; align-items: center; gap: .25rem; padding-inline-start: .25rem; }
 
 @media (pointer: coarse), (max-width: 48rem) {
-  :root { --control-size: 2.75rem; }
-  .editor-host .cm-editor { font-size: 1rem; }
+  :root { --control-size: 2.75rem; touch-action: manipulation; }
+  /* WebKit may auto-zoom small editable targets. The terminal's rendered glyphs are independent. */
+  :is(.password-row input, .editor-host .cm-editor, .editor-host .cm-textfield,
+    .conflict textarea, .terminal-host .xterm .xterm-helper-textarea) { font-size: max(16px, 1rem); }
 }
 
 .open-files {
@@ -637,19 +681,10 @@ button.terminal-restart { outline-offset: -2px; }
     border-radius: 1rem;
   }
   .terminal-controls {
-    display: block;
+    display: flex;
+    justify-content: space-between;
     min-block-size: calc(var(--control-size) + 4px + .4rem);
-    padding-inline-end: calc(var(--control-size) + .85rem);
   }
-  .workbench[data-expanded] .terminal-toggle-slot { position: absolute; inset: auto 0 0 auto; }
-  .workbench[data-expanded] button.terminal-toggle {
-    inset: auto .3rem calc(.2rem + 2px) auto;
-    inline-size: var(--control-size);
-    border-radius: var(--control-radius);
-    box-shadow: inset 0 0 0 1px var(--raised-edge);
-  }
-  .workbench[data-expanded] .terminal-toggle-hit { inset-block-end: 0; }
-  .workbench[data-expanded] .terminal-toggle::before, .workbench[data-expanded] .terminal-toggle::after { display: none; }
   .drawer-backdrop {
     display: block;
     position: fixed;

@@ -31,22 +31,24 @@ const (
 )
 
 var (
-	errPath     = errors.New("invalid workspace path")
-	errType     = errors.New("only regular files and directories are supported")
-	errText     = errors.New("file must be UTF-8 text without NUL bytes")
-	errTooLarge = errors.New("text exceeds the 5 MiB limit")
-	errTooMany  = errors.New("directory has too many entries")
-	errConflict = errors.New("file changed or was removed")
+	errPath              = errors.New("invalid workspace path")
+	errType              = errors.New("only regular files and directories are supported")
+	errText              = errors.New("file must be UTF-8 text without NUL bytes")
+	errTooLarge          = errors.New("text exceeds the 5 MiB limit")
+	errTooMany           = errors.New("directory has too many entries")
+	errConflict          = errors.New("file changed or was removed")
+	errDestinationExists = errors.New("destination already exists")
 )
 
 // API serves requests relative to root. It does not own or close root.
-// Use one API per workspace to serialize saves through the IDE.
+// Use one API per workspace to serialize changes through the IDE.
 type API struct {
-	root *os.Root
-	mu   sync.RWMutex
+	root    *os.Root
+	mu      sync.RWMutex
+	uploads chan struct{}
 }
 
-func New(root *os.Root) *API { return &API{root: root} }
+func New(root *os.Root) *API { return &API{root: root, uploads: make(chan struct{}, 3)} }
 
 func (a *API) Register(mux *http.ServeMux) {
 	route := func(pattern, method string, handler http.HandlerFunc) {
@@ -65,6 +67,9 @@ func (a *API) Register(mux *http.ServeMux) {
 	route("/api/fs/list", http.MethodGet, a.list)
 	route("/api/fs/read", http.MethodGet, a.read)
 	route("/api/fs/write", http.MethodPut, a.write)
+	route("/api/fs/media", http.MethodGet, a.media)
+	route("/api/fs/upload", http.MethodPost, a.upload)
+	route("/api/fs/move", http.MethodPost, a.move)
 }
 
 type entry struct {
@@ -107,6 +112,8 @@ func writeError(w http.ResponseWriter, status int, message string) {
 
 func filesystemError(w http.ResponseWriter, err error, saving bool) {
 	switch {
+	case errors.Is(err, errDestinationExists):
+		writeError(w, http.StatusConflict, errDestinationExists.Error())
 	case errors.Is(err, errConflict), saving && errors.Is(err, fs.ErrNotExist):
 		writeError(w, http.StatusConflict, errConflict.Error())
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
@@ -131,8 +138,15 @@ func filesystemError(w http.ResponseWriter, err error, saving bool) {
 }
 
 func validPath(name string) bool {
-	return len(name) <= maxPathBytes && name != "." && fs.ValidPath(name) &&
-		!strings.ContainsAny(name, "\\\x00")
+	if len(name) > maxPathBytes || name == "." || !fs.ValidPath(name) || strings.ContainsAny(name, "\\\x00") {
+		return false
+	}
+	for part := range strings.SplitSeq(name, "/") {
+		if strings.HasPrefix(part, uploadTempPrefix) {
+			return false
+		}
+	}
+	return true
 }
 
 func queryPath(r *http.Request, allowRoot bool) (string, error) {
@@ -216,29 +230,37 @@ func (a *API) listDir(name string) ([]entry, error) {
 		return nil, err
 	}
 	defer f.Close()
-	dirs, err := f.ReadDir(maxEntries + 1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
-	}
-	if len(dirs) > maxEntries {
-		return nil, errTooMany
-	}
-	entries := make([]entry, 0, len(dirs))
-	for _, d := range dirs {
-		entryPath := path.Join(name, d.Name())
-		kind := "unsupported"
-		if validPath(entryPath) {
-			switch {
-			case d.IsDir():
-				kind = "dir"
-			case d.Type().IsRegular():
-				kind = "file"
-			}
-		} else {
-			// Do not expose a lossy spelling as an addressable path.
-			entryPath = ""
+	entries := make([]entry, 0)
+	for {
+		dirs, err := f.ReadDir(128)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
 		}
-		entries = append(entries, entry{strings.ToValidUTF8(d.Name(), "\uFFFD"), entryPath, kind})
+		for _, d := range dirs {
+			if strings.HasPrefix(d.Name(), uploadTempPrefix) {
+				continue
+			}
+			if len(entries) == maxEntries {
+				return nil, errTooMany
+			}
+			entryPath := path.Join(name, d.Name())
+			kind := "unsupported"
+			if validPath(entryPath) {
+				switch {
+				case d.IsDir():
+					kind = "dir"
+				case d.Type().IsRegular():
+					kind = "file"
+				}
+			} else {
+				// Do not expose a lossy spelling as an addressable path.
+				entryPath = ""
+			}
+			entries = append(entries, entry{strings.ToValidUTF8(d.Name(), "\uFFFD"), entryPath, kind})
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
 	}
 	slices.SortFunc(entries, func(a, b entry) int {
 		if (a.Kind == "dir") != (b.Kind == "dir") {
@@ -289,7 +311,7 @@ func (a *API) readText(name string) ([]byte, error) {
 	return data, err
 }
 
-func readRegular(dir *os.Root, name string) ([]byte, fs.FileInfo, error) {
+func openRegular(dir *os.Root, name string) (*os.File, fs.FileInfo, error) {
 	before, err := dir.Lstat(name)
 	if err != nil {
 		return nil, nil, err
@@ -297,19 +319,28 @@ func readRegular(dir *os.Root, name string) ([]byte, fs.FileInfo, error) {
 	if !before.Mode().IsRegular() {
 		return nil, nil, errType
 	}
-	// On Linux, a FIFO substituted after Lstat cannot block this open.
-	f, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	// Refuse a substituted symlink and avoid blocking if a FIFO replaces the file.
+	f, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && (!info.Mode().IsRegular() || !os.SameFile(before, info)) {
+		err = errConflict
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	return f, info, nil
+}
+
+func readRegular(dir *os.Root, name string) ([]byte, fs.FileInfo, error) {
+	f, info, err := openRegular(dir, name)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, nil, err
-	}
-	if !info.Mode().IsRegular() || !os.SameFile(before, info) {
-		return nil, nil, errConflict
-	}
 	if info.Size() > maxTextBytes {
 		return nil, nil, errTooLarge
 	}
@@ -318,6 +349,18 @@ func readRegular(dir *os.Root, name string) ([]byte, fs.FileInfo, error) {
 		err = errTooLarge
 	}
 	return data, info, err
+}
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
 }
 
 func revision(data []byte) string {
@@ -392,7 +435,7 @@ func (a *API) save(ctx context.Context, name string, data []byte, want string) e
 	if revision(current) != want {
 		return errConflict
 	}
-	f, tmp, err := createTemp(dir)
+	f, tmp, err := createTemp(dir, ".web-ide-save-")
 	if err != nil {
 		return err
 	}
@@ -430,7 +473,8 @@ func (a *API) save(ctx context.Context, name string, data []byte, want string) e
 	return nil
 }
 
-func (a *API) checkDestination(parent string, dir *os.Root, base string, original fs.FileInfo, want string) error {
+// checkParent verifies that the workspace path still names the pinned directory.
+func (a *API) checkParent(parent string, dir *os.Root) error {
 	pinned, err := dir.Stat(".")
 	if err != nil {
 		return err
@@ -450,7 +494,14 @@ func (a *API) checkDestination(parent string, dir *os.Root, base string, origina
 	if !os.SameFile(pinned, atPath) {
 		return errConflict
 	}
-	data, opened, err := readRegular(currentDir, base)
+	return nil
+}
+
+func (a *API) checkDestination(parent string, dir *os.Root, base string, original fs.FileInfo, want string) error {
+	if err := a.checkParent(parent, dir); err != nil {
+		return err
+	}
+	data, opened, err := readRegular(dir, base)
 	if errors.Is(err, errType) || errors.Is(err, errTooLarge) {
 		return errConflict
 	}
@@ -460,7 +511,7 @@ func (a *API) checkDestination(parent string, dir *os.Root, base string, origina
 	if !os.SameFile(original, opened) || original.Mode() != opened.Mode() || revision(data) != want {
 		return errConflict
 	}
-	latest, err := currentDir.Lstat(base)
+	latest, err := dir.Lstat(base)
 	if err != nil {
 		return err
 	}
@@ -486,9 +537,9 @@ func checkTemp(dir *os.Root, name string, f *os.File) error {
 	return nil
 }
 
-func createTemp(dir *os.Root) (*os.File, string, error) {
+func createTemp(dir *os.Root, prefix string) (*os.File, string, error) {
 	for range 10 {
-		name := ".web-ide-save-" + rand.Text()
+		name := prefix + rand.Text()
 		f, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if !errors.Is(err, fs.ErrExist) {
 			return f, name, err

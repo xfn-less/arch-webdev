@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"web-ide/internal/access"
@@ -30,6 +31,10 @@ func TestHandlerRouting(t *testing.T) {
 		{http.MethodPost, "/", 405},
 		{http.MethodGet, "/api/fs/list", 401},
 		{http.MethodPut, "/api/fs/write", 401},
+		{http.MethodGet, "/api/fs/media?path=sample.png", 401},
+		{http.MethodHead, "/api/fs/media?path=sample.png", 401},
+		{http.MethodPost, "/api/fs/upload?path=sample.png", 401},
+		{http.MethodPost, "/api/fs/move", 401},
 		{http.MethodGet, "/api/term", 401},
 	} {
 		r := httptest.NewRequest(tc.method, origin.String()+tc.path, nil)
@@ -39,6 +44,62 @@ func TestHandlerRouting(t *testing.T) {
 		if w.Code != tc.status {
 			t.Errorf("%s %s: status = %d, want %d", tc.method, tc.path, w.Code, tc.status)
 		}
+		if !strings.Contains(w.Header().Get("Content-Security-Policy"), "media-src 'self'") {
+			t.Errorf("%s %s: expected same-origin media in CSP", tc.method, tc.path)
+		}
+	}
+	for _, path := range []string{"/api/fs/upload?path=sample.png", "/api/fs/move"} {
+		r := httptest.NewRequest(http.MethodPost, origin.String()+path, nil)
+		r.Header.Set("Origin", "https://elsewhere.test")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("cross-origin write to %s: got %d, want 403", path, w.Code)
+		}
+	}
+}
+
+func TestAuthenticatedFileTransfers(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.Mkdir("sub", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	origin := &url.URL{Scheme: "http", Host: "127.0.0.1:8080"}
+	gate := access.New(t.Context(), origin, "test password that's long")
+	assets := http.NotFoundHandler()
+	handler := newHandler(gate, root, assets, assets)
+	var cookie *http.Cookie
+	request := func(method, path, body, contentType, byteRange string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, origin.String()+path, strings.NewReader(body))
+		r.Header.Set("Origin", origin.String())
+		if contentType != "" {
+			r.Header.Set("Content-Type", contentType)
+		}
+		if byteRange != "" {
+			r.Header.Set("Range", byteRange)
+		}
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d, want %d (%s)", method, path, w.Code, want, w.Body)
+		}
+		return w
+	}
+	login := request("POST", "/api/login", `{"password":"test password that's long"}`, "application/json", "", 204)
+	cookie = login.Result().Cookies()[0]
+	request("POST", "/api/fs/upload?path=test.png", "\x00\x80\xff", "application/octet-stream", "", 201)
+	request("POST", "/api/fs/move", `{"path":"test.png","directory":"sub"}`, "application/json", "", 204)
+	media := request("GET", "/api/fs/media?path=sub%2Ftest.png", "", "", "bytes=1-2", 206)
+	if media.Header().Get("Content-Type") != "image/png" || media.Body.String() != "\x80\xff" {
+		t.Fatal("media handler did not return the expected type and raw byte range")
 	}
 }
 

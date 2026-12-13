@@ -37,6 +37,23 @@ test('save sends path, draft and revision and exposes HTTP conflict status', asy
   assert.deepEqual(JSON.parse(options.body), body);
 });
 
+test('upload streams the File unchanged and accepts an empty 201', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 201 }));
+  const file = new File([Uint8Array.of(0, 128, 255)], '图.png', { type: 'image/png' });
+  assert.equal(await request(fileURL('upload', `a/${file.name}`), { method: 'POST', raw: file }), undefined);
+  const [path, options] = fetch.mock.calls[0].arguments;
+  assert.equal(new URL(path, 'https://example.test').searchParams.get('path'), 'a/图.png');
+  assert.equal(options.body, file);
+  assert.equal(options.headers['Content-Type'], 'application/octet-stream');
+  assert.equal(options.mode, 'cors');
+});
+
+test('media HEAD has no response body', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { headers: { 'Content-Type': 'audio/flac' } }));
+  assert.equal(await request(fileURL('media', 'clip.flac'), { method: 'HEAD' }), undefined);
+  assert.equal(fetch.mock.calls[0].arguments[1].method, 'HEAD');
+});
+
 test('terminal URL derives scheme, host and port from the page', () => {
   const size = { cols: 80, rows: 24 };
   assert.equal(terminalURL('https://example.test:8443/?discard=1#ignored', size), 'wss://example.test:8443/api/term?cols=80&rows=24');

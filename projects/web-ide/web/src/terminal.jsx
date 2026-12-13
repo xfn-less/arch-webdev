@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Terminal } from '@xterm/xterm';
+import { ZoomIn, ZoomOut } from 'lucide-preact';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { revealHorizontalItem, watchHorizontalEdges } from './horizontal-scroll.js';
@@ -31,11 +32,18 @@ function terminalTheme(host, dark) {
 const arrows = { '←': 'D', '↑': 'A', '↓': 'B', '→': 'C' };
 const keyLabels = { '←': '左方向键', '↑': '上方向键', '↓': '下方向键', '→': '右方向键' };
 
-export function TerminalPane({ compact, onDisconnect, onLeaveInput }) {
+const minFont = 10, maxFont = 22;
+
+export function TerminalPane({ compact, narrow, onDisconnect, onLeaveInput }) {
   const panel = useRef(null);
   const host = useRef(null);
   const keys = useRef(null);
   const term = useRef(null);
+  const applyFont = useRef(null);
+  const [mobileFont, setMobileFont] = useState(14);
+  const fontSize = narrow ? mobileFont : 16;
+  const currentFont = useRef(fontSize);
+  currentFont.current = fontSize;
   const [attempt, setAttempt] = useState(0);
   const ctrlLatch = useRef(false);
   const [ctrl, setCtrl] = useState(false);
@@ -51,16 +59,18 @@ export function TerminalPane({ compact, onDisconnect, onLeaveInput }) {
   }, [compact]);
 
   useLayoutEffect(() => {
-    if (compact || connection !== 'open') return;
+    if (compact || connection !== 'open' || !narrow) return;
     return watchHorizontalEdges(keys.current);
-  }, [compact, connection]);
+  }, [compact, connection, narrow]);
+
+  useLayoutEffect(() => { applyFont.current?.(fontSize); }, [fontSize]);
 
   useEffect(() => {
     const hostElement = host.current;
     const scheme = matchMedia('(prefers-color-scheme: dark)');
     const terminal = new Terminal({
       disableStdin: true,
-      fontSize: 16,
+      fontSize: currentFont.current,
       fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace',
       scrollback: 1500,
       minimumContrastRatio: 4.5,
@@ -119,6 +129,14 @@ export function TerminalPane({ compact, onDisconnect, onLeaveInput }) {
       if (stop()) onDisconnect();
     }
 
+    function fitCompactHeight() {
+      if (!hostElement.hasAttribute('data-compact')) return;
+      const screen = hostElement.querySelector('.xterm-screen');
+      if (terminal.rows === 2 && screen?.offsetHeight) {
+        hostElement.style.setProperty('--compact-height', `${Math.max(44, screen.offsetHeight)}px`);
+      }
+    }
+
     function measure() {
       frame = undefined;
       if (!hostElement.clientWidth || !hostElement.clientHeight) return;
@@ -127,6 +145,7 @@ export function TerminalPane({ compact, onDisconnect, onLeaveInput }) {
       if (!dimensions) return;
       // Compact mode is still the same interactive PTY, not a transcript preview.
       terminal.resize(dimensions.cols, compact ? 2 : dimensions.rows);
+      if (compact) fitCompactHeight();
       if (compact && !wasCompact) terminal.scrollToBottom();
       wasCompact = compact;
       if (stopped) return;
@@ -156,6 +175,10 @@ export function TerminalPane({ compact, onDisconnect, onLeaveInput }) {
       if (frame === undefined) frame = requestAnimationFrame(measure);
     }
 
+    applyFont.current = (size) => {
+      terminal.options.fontSize = size;
+      scheduleFit();
+    };
     const input = terminal.onData((data) => {
       if (ctrlLatch.current) {
         setControl(false);
@@ -164,12 +187,14 @@ export function TerminalPane({ compact, onDisconnect, onLeaveInput }) {
       send(inputFrame(data));
     });
     const binary = terminal.onBinary((data) => send(inputFrame(Uint8Array.from(data, (char) => char.charCodeAt(0)))));
+    const render = terminal.onRender(fitCompactHeight);
     const observer = new ResizeObserver(scheduleFit);
     observer.observe(hostElement);
     scheduleFit();
     window.addEventListener('pagehide', stop);
 
     return () => {
+      applyFont.current = null;
       window.removeEventListener('pagehide', stop);
       scheme.removeEventListener('change', updateTheme);
       observer.disconnect();
@@ -180,6 +205,7 @@ export function TerminalPane({ compact, onDisconnect, onLeaveInput }) {
       }
       input.dispose();
       binary.dispose();
+      render.dispose();
       terminal.dispose();
       term.current = null;
     };
@@ -221,6 +247,12 @@ export function TerminalPane({ compact, onDisconnect, onLeaveInput }) {
         {['Esc', 'Tab', 'Ctrl', '←', '↑', '↓', '→', '|', '/'].map((key) =>
           <button key={key} type="button" class="raised" aria-label={keyLabels[key] || key} aria-pressed={key === 'Ctrl' ? ctrl : undefined}
             onMouseDown={(event) => event.preventDefault()} onClick={() => keyPress(key)}>{key}</button>)}
+      </div>
+      <div class="terminal-font" role="group" aria-label="终端字号">
+        <button type="button" class="raised icon-button" aria-label="缩小终端字号" title="缩小终端字号" disabled={mobileFont <= minFont}
+          onMouseDown={(event) => event.preventDefault()} onClick={() => setMobileFont((size) => Math.max(minFont, size - 1))}><ZoomOut aria-hidden="true" /></button>
+        <button type="button" class="raised icon-button" aria-label="放大终端字号" title="放大终端字号" disabled={mobileFont >= maxFont}
+          onMouseDown={(event) => event.preventDefault()} onClick={() => setMobileFont((size) => Math.min(maxFont, size + 1))}><ZoomIn aria-hidden="true" /></button>
       </div>
     </div>
   </section>;

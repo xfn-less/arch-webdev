@@ -1,11 +1,12 @@
 import { render } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { ChevronDown, Eye, EyeOff, FolderOpen, SquareCode, Terminal, X } from 'lucide-preact';
-import { fileURL, request } from './api.js';
+import { ApiError, fileURL, request } from './api.js';
 import { EditorPane, SaveButton } from './editor.jsx';
-import { Explorer } from './explorer.jsx';
+import { Explorer, openBeforeMoving } from './explorer.jsx';
 import { FileName } from './file-name.jsx';
 import { revealHorizontalItem, watchHorizontalEdges } from './horizontal-scroll.js';
+import { mediaKind, MediaPane } from './media.jsx';
 import { Splitter } from './splitter.jsx';
 import { TerminalPane } from './terminal.jsx';
 import './style.css';
@@ -132,6 +133,7 @@ function Workspace({ authenticated, api, checkSession }) {
   const [workHeight, setWorkHeight] = useState(0);
   const [fallbackList, setFallbackList] = useState(false);
   const loading = useRef(null);
+  const moving = useRef(null);
   const tabs = useRef(null);
   const filesList = useRef(null);
   const listToggle = useRef(null);
@@ -275,7 +277,25 @@ function Workspace({ authenticated, api, checkSession }) {
     closeDrawer(false);
   }
 
+  function canMove(path) {
+    return path !== pending && !files.some((file) => file.path === path);
+  }
+
+  async function moveFile(path, directory, signal) {
+    if (!canMove(path)) throw new ApiError(409, openBeforeMoving);
+    moving.current = path;
+    try {
+      await api('/api/fs/move', { method: 'POST', body: { path, directory }, signal });
+    } finally {
+      moving.current = null;
+    }
+  }
+
   async function openFile(path) {
+    if (moving.current === path) {
+      setFileError('此文件正在移动。');
+      return;
+    }
     if (files.some((file) => file.path === path)) {
       selectFile(path);
       return;
@@ -287,7 +307,9 @@ function Workspace({ authenticated, api, checkSession }) {
     setFileError('');
     setPending(path);
     try {
-      const file = await api(fileURL('read', path), { signal: controller.signal });
+      const media = mediaKind(path);
+      const file = media ? { media } : await api(fileURL('read', path), { signal: controller.signal });
+      if (media) await api(fileURL('media', path), { method: 'HEAD', signal: controller.signal });
       if (controller.signal.aborted) return;
       setFiles((old) => [...old, { ...file, path }]);
       setActive(path);
@@ -368,7 +390,7 @@ function Workspace({ authenticated, api, checkSession }) {
       </div>
       <div class="mobile-file-name" title={active ?? undefined}>{active && <FileName name={active.split('/').at(-1)} />}</div>
       <div class="save-slot" ref={setSaveSlot}>
-        {!active && <SaveButton disabled />}
+        {(!active || files.some((file) => file.path === active && file.media)) && <SaveButton disabled />}
       </div>
       <button type="button" class="open-files-toggle raised icon-button" ref={listToggle} aria-label="打开的文件" title="打开的文件"
         popovertarget={nativePopover ? 'open-files' : undefined} aria-controls="open-files"
@@ -381,21 +403,16 @@ function Workspace({ authenticated, api, checkSession }) {
       </section>
     </div>
     {drawerOpen && <div class="drawer-backdrop" aria-hidden="true" onClick={() => closeDrawer()} />}
-    <aside id="file-explorer" class="explorer" data-open={drawerOpen ? '' : undefined} aria-label="文件浏览器"
-      role={drawerOpen ? 'dialog' : undefined} aria-modal={drawerOpen ? 'true' : undefined} onKeyDown={onDrawerKey}>
-      <header class="explorer-header">
-        <h2>文件</h2>
-        {drawerOpen && <button type="button" class="drawer-close raised icon-button" ref={drawerClose} aria-label="关闭文件侧栏"
-          onClick={() => closeDrawer()}><X aria-hidden="true" /></button>}
-      </header>
-      <Explorer api={api} authenticated={authenticated} openFile={openFile} active={active} pending={pending} fileError={fileError} />
-    </aside>
+    <Explorer api={api} authenticated={authenticated} openFile={openFile} active={active} pending={pending} fileError={fileError}
+      moveFile={moveFile} canMove={canMove} narrow={isNarrow} drawerOpen={drawerOpen} drawerClose={drawerClose}
+      closeDrawer={closeDrawer} onDrawerKey={onDrawerKey} clearFileError={() => setFileError('')} />
     {!isNarrow && <Splitter vertical label="文件栏宽度" controls="file-explorer" value={treeWidth} min={15} max={44} onResize={setTreeWidth} />}
     <main class="workbench" ref={workbench} inert={drawerOpen} data-expanded={terminalExpanded ? '' : undefined}>
       <div class="editor-area" id="editor-area">
         {!files.length && <div class="editor-empty">选择一个文件</div>}
-        {files.map((file) => <EditorPane key={file.path} file={file} active={active === file.path} api={api}
-          onDirty={reportDirty} onSaving={reportSaving} saveSlot={saveSlot} />)}
+        {files.map((file) => file.media ? <MediaPane key={file.path} file={file} active={authenticated && active === file.path} />
+          : <EditorPane key={file.path} file={file} active={active === file.path} api={api}
+            onDirty={reportDirty} onSaving={reportSaving} saveSlot={saveSlot} />)}
       </div>
       <div class="terminal-toggle-slot">
         <button type="button" class="terminal-toggle icon-button" ref={terminalToggle}
@@ -408,7 +425,7 @@ function Workspace({ authenticated, api, checkSession }) {
         </button>
       </div>
       {terminalExpanded && <Splitter label="编辑区高度" controls="editor-area" value={visibleEditor} min={25} max={maxEditor} onResize={setEditorHeight} />}
-      {authenticated && <TerminalPane compact={!terminalExpanded} onDisconnect={checkSession} onLeaveInput={focusTerminalToggle} />}
+      {authenticated && <TerminalPane compact={!terminalExpanded} narrow={isNarrow} onDisconnect={checkSession} onLeaveInput={focusTerminalToggle} />}
     </main>
   </div>;
 }
