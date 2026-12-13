@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { ChevronRight, FileText, FileWarning, Folder, FolderOpen, LogOut, RefreshCw } from 'lucide-preact';
+import { ChevronRight, FileText, FileWarning, Folder, FolderOpen } from 'lucide-preact';
 import { fileURL } from './api.js';
 
 function Entry({ entry, depth, active, openFile, directory }) {
@@ -21,7 +21,7 @@ function Entry({ entry, depth, active, openFile, directory }) {
   </li>;
 }
 
-function Directory({ path, depth, api, authenticated, refresh, active, openFile }) {
+function Directory({ path, depth, api, authenticated, active, openFile }) {
   const [listing, setListing] = useState({});
 
   useEffect(() => {
@@ -33,7 +33,7 @@ function Directory({ path, depth, api, authenticated, refresh, active, openFile 
       if (!controller.signal.aborted) setListing((old) => ({ ...old, error: error.message }));
     });
     return () => controller.abort();
-  }, [api, authenticated, path, refresh]);
+  }, [api, authenticated, path]);
 
   const style = { '--depth': Math.min(depth, 8) };
   const entries = listing.entries;
@@ -43,26 +43,15 @@ function Directory({ path, depth, api, authenticated, refresh, active, openFile 
     {entries?.length === 0 && <p class="tree-note" style={style}>空目录</p>}
     {entries?.length > 0 && <ul class="file-list">
       {entries.map((entry, index) => <Entry key={entry.path || index} entry={entry} depth={depth} active={active} openFile={openFile}
-        directory={{ api, authenticated, refresh }} />)}
+        directory={{ api, authenticated }} />)}
     </ul>}
   </>;
 }
 
-export function Explorer({ api, authenticated, openFile, active, pending, fileError, logout, loggingOut, logoutError, saving }) {
-  const [refresh, setRefresh] = useState(0);
-  return <>
-    <div class="explorer-scroll">
-      {pending && <p class="notice" role="status">正在打开 {pending}…</p>}
-      {fileError && <p class="notice error" role="alert">{fileError}</p>}
-      <Directory api={api} authenticated={authenticated} path="" depth={0} refresh={refresh} active={active} openFile={openFile} />
-    </div>
-    {logoutError && <p class="notice error" role="alert">{logoutError}</p>}
-    <div class="explorer-actions">
-      <button type="button" class="icon-button ghost" aria-label="刷新目录" title="刷新目录"
-        onClick={() => setRefresh((n) => n + 1)}><RefreshCw aria-hidden="true" /></button>
-      <button type="button" class="icon-button ghost" aria-label="退出登录" title="退出登录" disabled={saving || loggingOut}
-        onClick={logout}><LogOut aria-hidden="true" /></button>
-      {loggingOut && <span class="visually-hidden" role="status">正在退出…</span>}
-    </div>
-  </>;
+export function Explorer({ api, authenticated, openFile, active, pending, fileError }) {
+  return <div class="explorer-scroll">
+    {pending && <p class="notice" role="status">正在打开 {pending}…</p>}
+    {fileError && <p class="notice error" role="alert">{fileError}</p>}
+    <Directory api={api} authenticated={authenticated} path="" depth={0} active={active} openFile={openFile} />
+  </div>;
 }

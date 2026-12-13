@@ -1,6 +1,6 @@
 import { render } from 'preact';
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { Eye, EyeOff, FolderOpen, SquareCode, SquarePen, Terminal, X } from 'lucide-preact';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { Eye, EyeOff, FolderOpen, SquareCode, Terminal, X } from 'lucide-preact';
 import { fileURL, request } from './api.js';
 import { EditorPane } from './editor.jsx';
 import { Explorer } from './explorer.jsx';
@@ -50,11 +50,13 @@ function Login({ expired, onLogin }) {
   </main>;
 }
 
+const narrowWorkspace = '(max-width: 48rem)';
+
 function useKeyboardViewport() {
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
-    const narrow = matchMedia('(max-width: 48rem)');
+    const narrow = matchMedia(narrowWorkspace);
     const root = document.documentElement;
     function update() {
       // A shrinking visual viewport at scale 1 may indicate a soft keyboard.
@@ -86,26 +88,23 @@ function updateSet(setter, path, present) {
   });
 }
 
-function Workspace({ authenticated, api, onLogout, checkSession }) {
+function Workspace({ authenticated, api, checkSession }) {
   const [files, setFiles] = useState([]);
   const [active, setActive] = useState(null);
   const [dirty, setDirty] = useState(() => new Set());
   const [saving, setSaving] = useState(() => new Set());
   const [pending, setPending] = useState(null);
   const [fileError, setFileError] = useState('');
-  const [mobilePane, setMobilePane] = useState('files');
+  const [mobilePane, setMobilePane] = useState('editor');
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [terminal, setTerminal] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
-  const [logoutError, setLogoutError] = useState('');
   const [saveSlot, setSaveSlot] = useState(null);
   const loading = useRef(null);
   const tabs = useRef(null);
   const launcher = useRef(null);
   const terminalClose = useRef(null);
-  const showFiles = mobilePane === 'files';
-  const mobileTarget = showFiles && active ? 'editor' : 'files';
-  const PaneIcon = mobileTarget === 'files' ? FolderOpen : SquarePen;
-  const paneLabel = mobileTarget === 'files' ? '显示文件' : '返回编辑器';
+  const fileToggle = useRef(null);
+  const drawerClose = useRef(null);
   const nameCounts = new Map();
   for (const { path } of files) {
     const name = path.split('/').at(-1);
@@ -125,20 +124,69 @@ function Workspace({ authenticated, api, onLogout, checkSession }) {
   }, [dirty.size, saving.size]);
 
   useEffect(() => {
-    if (!authenticated) setTerminal(false);
+    if (!authenticated) {
+      setTerminal(false);
+      setDrawerOpen(false);
+    }
   }, [authenticated]);
+  useLayoutEffect(() => {
+    if (!drawerOpen) return;
+    const narrow = matchMedia(narrowWorkspace);
+    const onResize = () => {
+      if (!narrow.matches) {
+        if (document.activeElement === drawerClose.current) {
+          drawerClose.current.parentElement.querySelector('.file-row:not(:disabled)')?.focus({ preventScroll: true });
+        }
+        setDrawerOpen(false);
+      }
+    };
+    narrow.addEventListener('change', onResize);
+    drawerClose.current?.focus({ preventScroll: true });
+    return () => narrow.removeEventListener('change', onResize);
+  }, [drawerOpen]);
   useEffect(() => () => loading.current?.abort(), []);
   useEffect(() => {
     tabs.current?.querySelector('[data-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [active]);
 
-  function selectFile(path) {
+  function cancelRead() {
     loading.current?.abort();
     loading.current = null;
     setPending(null);
+  }
+
+  function closeDrawer(cancel = true) {
+    if (!drawerOpen) return;
+    if (cancel) cancelRead();
+    setDrawerOpen(false);
+    requestAnimationFrame(() => {
+      const tab = !cancel && tabs.current?.querySelector('[aria-current]');
+      (tab || fileToggle.current)?.focus({ preventScroll: true });
+    });
+  }
+
+  function onDrawerKey(event) {
+    if (!drawerOpen) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeDrawer();
+    } else if (event.key === 'Tab') {
+      const buttons = event.currentTarget.querySelectorAll('button:not(:disabled)');
+      const first = buttons[0], last = buttons[buttons.length - 1];
+      const from = event.shiftKey ? first : last;
+      if (document.activeElement === from) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    }
+  }
+
+  function selectFile(path) {
+    cancelRead();
     setFileError('');
     setActive(path);
     setMobilePane('editor');
+    closeDrawer(false);
   }
 
   async function openFile(path) {
@@ -157,7 +205,8 @@ function Workspace({ authenticated, api, onLogout, checkSession }) {
       if (controller.signal.aborted) return;
       setFiles((old) => [...old, { ...file, path }]);
       setActive(path);
-      setMobilePane((pane) => pane === 'files' ? 'editor' : pane);
+      setMobilePane('editor');
+      closeDrawer(false);
     } catch (error) {
       if (!controller.signal.aborted) setFileError(error.message);
     } finally {
@@ -181,32 +230,21 @@ function Workspace({ authenticated, api, onLogout, checkSession }) {
     });
   }
 
-  async function logout() {
-    if (saving.size || loggingOut) return;
-    if (dirty.size && !window.confirm('退出登录会丢弃所有未保存的修改。继续退出？')) return;
-    setLogoutError('');
-    setLoggingOut(true);
-    try {
-      await onLogout();
-    } catch (error) {
-      setLogoutError(error.message);
-    } finally {
-      setLoggingOut(false);
-    }
-  }
-
   function closeTerminal() {
     setTerminal(false);
-    setMobilePane((pane) => pane === 'terminal' ? (active ? 'editor' : 'files') : pane);
+    setMobilePane('editor');
     requestAnimationFrame(() => launcher.current?.focus({ preventScroll: true }));
   }
 
-  const pane = terminal || mobilePane !== 'terminal' ? mobilePane : active ? 'editor' : 'files';
+  const pane = terminal ? mobilePane : 'editor';
   const launchLabel = terminal ? '返回终端' : '打开终端';
-  return <div class="workspace" hidden={!authenticated} inert={loggingOut} data-mobile-pane={pane}>
-    <div class="workbench-strip">
-      <button type="button" class="pane-switch icon-button ghost" aria-label={paneLabel} title={paneLabel}
-        disabled={pane === 'files' && !active} onClick={() => setMobilePane(mobileTarget)}><PaneIcon aria-hidden="true" /></button>
+  return <div class="workspace" hidden={!authenticated} data-mobile-pane={pane}>
+    <div class="workbench-strip" inert={drawerOpen}>
+      <button type="button" class="pane-switch icon-button raised" ref={fileToggle} aria-label="显示文件" title="显示文件"
+        aria-haspopup="dialog" aria-expanded={drawerOpen} aria-controls="file-explorer" onClick={() => {
+          setFileError('');
+          setDrawerOpen(true);
+        }}><FolderOpen aria-hidden="true" /></button>
       <div class="file-tabs" ref={tabs} tabIndex={-1} role="group" aria-label="打开的文件">
         {files.map(({ path }) => {
           const name = path.split('/').at(-1);
@@ -224,11 +262,14 @@ function Workspace({ authenticated, api, onLogout, checkSession }) {
       </div>
       <div class="save-slot" ref={setSaveSlot} />
     </div>
-    <aside class="explorer" aria-label="文件浏览器">
-      <Explorer api={api} authenticated={authenticated} openFile={openFile} active={active} pending={pending} fileError={fileError}
-        logout={logout} loggingOut={loggingOut} logoutError={logoutError} saving={saving.size > 0} />
+    {drawerOpen && <div class="drawer-backdrop" aria-hidden="true" onClick={() => closeDrawer()} />}
+    <aside id="file-explorer" class="explorer" data-open={drawerOpen ? '' : undefined} aria-label="文件浏览器"
+      role={drawerOpen ? 'dialog' : undefined} aria-modal={drawerOpen ? 'true' : undefined} onKeyDown={onDrawerKey}>
+      {drawerOpen && <button type="button" class="drawer-close raised icon-button" ref={drawerClose} aria-label="关闭文件侧栏"
+        onClick={() => closeDrawer()}><X aria-hidden="true" /></button>}
+      <Explorer api={api} authenticated={authenticated} openFile={openFile} active={active} pending={pending} fileError={fileError} />
     </aside>
-    <main class="workbench">
+    <main class="workbench" inert={drawerOpen}>
       <div class="editor-area">
         {!files.length && <div class="editor-empty">选择一个文件</div>}
         {files.map((file) => <EditorPane key={file.path} file={file} active={active === file.path} api={api}
@@ -236,7 +277,7 @@ function Workspace({ authenticated, api, onLogout, checkSession }) {
       </div>
       {authenticated && terminal && <TerminalPane onClose={closeTerminal} onDisconnect={checkSession} closeControl={terminalClose} />}
     </main>
-    <button type="button" class="terminal-launch icon-button" ref={launcher} data-started={terminal ? '' : undefined}
+    <button type="button" class="terminal-launch icon-button raised" ref={launcher} inert={drawerOpen} data-started={terminal ? '' : undefined}
       aria-label={launchLabel} title={launchLabel} onClick={() => {
         setTerminal(true);
         setMobilePane('terminal');
@@ -293,17 +334,6 @@ function App() {
     setSession('active');
   }
 
-  async function logout() {
-    try {
-      await request('/api/logout', { method: 'POST' });
-    } catch (error) {
-      if (error.status !== 401) throw error;
-    }
-    authGeneration.current++;
-    setKeepWorkspace(false);
-    setSession('login');
-  }
-
   return <>
     {session === 'checking' && <p class="notice" role="status">正在检查登录状态…</p>}
     {session === 'error' && <main class="login-page">
@@ -311,7 +341,7 @@ function App() {
       <button type="button" onClick={() => { setSession('checking'); setAttempt((n) => n + 1); }}>重试</button>
     </main>}
     {session === 'login' && <Login expired={keepWorkspace} onLogin={login} />}
-    {keepWorkspace && <Workspace authenticated={session === 'active'} api={api} onLogout={logout} checkSession={checkSession} />}
+    {keepWorkspace && <Workspace authenticated={session === 'active'} api={api} checkSession={checkSession} />}
   </>;
 }
 

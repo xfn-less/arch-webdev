@@ -165,7 +165,7 @@ export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot, pan
 
   return <section class="editor-pane" hidden={!active} aria-label={`文件 ${path}`}>
     {active && saveSlot && createPortal(
-      <button type="button" class="primary" disabled={!dirty || conflict || saving.current} onClick={() => { showEditor(); save(); }}>
+      <button type="button" class="primary raised" disabled={!dirty || conflict || saving.current} onClick={() => { showEditor(); save(); }}>
         <Save aria-hidden="true" /> {saving.current ? '保存中' : '保存'}
       </button>, saveSlot,
     )}
@@ -174,11 +174,11 @@ export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot, pan
     <div class="editor-host" ref={host} />
     {conflict && <section class="conflict" aria-label="保存冲突">
       <p role="alert">磁盘上的文件已变化，草稿仍在上方。请查看磁盘版本，再手动合并。</p>
-      <button type="button" onClick={readLatest} disabled={loadingLatest}>{loadingLatest ? '正在读取…' : latest ? '刷新磁盘版本' : '查看磁盘版本'}</button>
+      <button type="button" class="raised" onClick={readLatest} disabled={loadingLatest}>{loadingLatest ? '正在读取…' : latest ? '刷新磁盘版本' : '查看磁盘版本'}</button>
       {latestError && <p class="error" role="alert">{latestError}</p>}
       {latest && <>
         <textarea aria-label="磁盘上的文件（只读）" readOnly value={latest.text} />
-        <button type="button" onClick={useLatestRevision}>用此版本作为下次保存的基准</button>
+        <button type="button" class="raised" onClick={useLatestRevision}>用此版本作为下次保存的基准</button>
         <p>这不会替换草稿。下次保存会写入编辑区内容；若磁盘再次变化，保存仍会被拒绝。</p>
       </>}
     </section>}

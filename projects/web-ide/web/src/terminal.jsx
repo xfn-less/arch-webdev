@@ -5,6 +5,26 @@ import { X } from 'lucide-preact';
 import '@xterm/xterm/css/xterm.css';
 import { inputFrame, outputBytes, resizeFrame, terminalURL } from './terminal-protocol.js';
 
+// Gruvbox: https://github.com/morhetz/gruvbox/blob/master/colors/gruvbox.vim
+const ansiKeys = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
+  'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'];
+const ansiDark = ['#282828', '#cc241d', '#98971a', '#d79921', '#458588', '#b16286', '#689d6a', '#a89984',
+  '#928374', '#fb4934', '#b8bb26', '#fabd2f', '#83a598', '#d3869b', '#8ec07c', '#ebdbb2'];
+const ansiLight = ['#3c3836', '#cc241d', '#98971a', '#d79921', '#458588', '#b16286', '#689d6a', '#7c6f64',
+  '#928374', '#9d0006', '#79740e', '#b57614', '#076678', '#8f3f71', '#427b58', '#282828'];
+
+function terminalTheme(host, dark) {
+  const style = getComputedStyle(host);
+  const background = style.backgroundColor;
+  const foreground = style.color;
+  return {
+    background, foreground, cursor: foreground, cursorAccent: background,
+    selectionBackground: style.getPropertyValue('--selection').trim(),
+    selectionForeground: foreground,
+    ...Object.fromEntries((dark ? ansiDark : ansiLight).map((color, i) => [ansiKeys[i], color])),
+  };
+}
+
 const arrows = { '←': 'D', '↑': 'A', '↓': 'B', '→': 'C' };
 const keyLabels = { '←': '左方向键', '↑': '上方向键', '↓': '下方向键', '→': '右方向键' };
 
@@ -21,19 +41,23 @@ export function TerminalPane({ onClose, onDisconnect, closeControl }) {
   }
 
   useEffect(() => {
-    const { backgroundColor, color } = getComputedStyle(host.current);
+    const hostElement = host.current;
+    const scheme = matchMedia('(prefers-color-scheme: dark)');
     const terminal = new Terminal({
       disableStdin: true,
       fontSize: 16,
       fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace',
       scrollback: 1500,
-      theme: { background: backgroundColor, foreground: color, cursor: color, cursorAccent: backgroundColor },
+      minimumContrastRatio: 4.5,
+      theme: terminalTheme(hostElement, scheme.matches),
     });
     term.current = terminal;
     const fit = new FitAddon();
     terminal.loadAddon(fit);
-    terminal.open(host.current);
+    terminal.open(hostElement);
     terminal.textarea?.setAttribute('aria-label', '终端输入');
+    const updateTheme = () => { terminal.options.theme = terminalTheme(hostElement, scheme.matches); };
+    scheme.addEventListener('change', updateTheme);
     let socket;
     let sizeSent;
     let frame;
@@ -113,6 +137,7 @@ export function TerminalPane({ onClose, onDisconnect, closeControl }) {
 
     return () => {
       window.removeEventListener('pagehide', stop);
+      scheme.removeEventListener('change', updateTheme);
       observer.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
       if (socket) {
@@ -148,10 +173,10 @@ export function TerminalPane({ onClose, onDisconnect, closeControl }) {
       </span>
       <div class="aux-keys" role="group" aria-label="终端辅助键" hidden={connection !== 'open'}>
         {['Esc', 'Tab', 'Ctrl', '←', '↑', '↓', '→', '|', '/'].map((key) =>
-          <button key={key} type="button" aria-label={keyLabels[key] || key} aria-pressed={key === 'Ctrl' ? ctrl : undefined}
+          <button key={key} type="button" class="raised" aria-label={keyLabels[key] || key} aria-pressed={key === 'Ctrl' ? ctrl : undefined}
             onMouseDown={(event) => event.preventDefault()} onClick={() => keyPress(key)}>{key}</button>)}
       </div>
-      <button type="button" class="icon-button ghost" ref={closeControl} aria-label="关闭终端" title="关闭终端" onClick={onClose}>
+      <button type="button" class="icon-button raised" ref={closeControl} aria-label="关闭终端" title="关闭终端" onClick={onClose}>
         <X aria-hidden="true" />
       </button>
     </div>
