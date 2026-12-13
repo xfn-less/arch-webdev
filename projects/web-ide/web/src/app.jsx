@@ -220,7 +220,7 @@ function Workspace({ authenticated, api, checkSession }) {
     const onResize = () => {
       if (!narrow.matches) {
         if (document.activeElement === drawerClose.current) {
-          drawerClose.current.closest('.explorer')?.querySelector('.file-row:not(:disabled)')?.focus({ preventScroll: true });
+          drawerClose.current.closest('.explorer')?.querySelector('input[type="search"]')?.focus({ preventScroll: true });
         }
         setDrawerOpen(false);
       }
@@ -388,13 +388,14 @@ function Workspace({ authenticated, api, checkSession }) {
   }
 
   function onDrawerKey(event) {
-    if (!drawerOpen) return;
+    if (!drawerOpen || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       closeDrawer();
     } else if (event.key === 'Tab') {
-      const buttons = event.currentTarget.querySelectorAll('button:not(:disabled)');
-      const first = buttons[0], last = buttons[buttons.length - 1];
+      const controls = [...event.currentTarget.querySelectorAll('button:not(:disabled), input[type="search"]')]
+        .filter((element) => element.getClientRects().length);
+      const first = controls[0], last = controls.at(-1);
       const from = event.shiftKey ? first : last;
       if (document.activeElement === from) {
         event.preventDefault();
@@ -557,7 +558,7 @@ function Workspace({ authenticated, api, checkSession }) {
       {!isNarrow && saveControl}
     </div>
     {drawerOpen && <div class="drawer-backdrop" aria-hidden="true" onClick={() => closeDrawer()} />}
-    <Explorer api={api} authenticated={authenticated} openFile={openFile} active={active} pending={pending}
+    <Explorer api={api} authenticated={authenticated} openFile={openFile} active={active} pending={pending} obscured={terminalOnly}
       reveal={authenticated && !terminalOnly && (!isNarrow || drawerOpen) ? reveal : null} finishReveal={finishReveal}
       moveFile={moveFile} canMove={canMove} narrow={isNarrow} drawerOpen={drawerOpen} drawerClose={drawerClose}
       closeDrawer={closeDrawer} onDrawerKey={onDrawerKey} />

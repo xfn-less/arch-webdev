@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ChevronRight, Eye, EyeOff, FileText, FileWarning, Folder, FolderOpen, Upload, X } from 'lucide-preact';
 import { fileURL } from './api.js';
 import { FileName } from './file-name.jsx';
+import { groupFileMatches } from './file-search.js';
 
 const moveType = 'application/x-web-ide-file';
 const outcomeUnknown = (error) => !error.status || error.status >= 500;
@@ -43,8 +44,8 @@ function Entry({ entry, depth, tree }) {
       aria-current={!folder && tree.active === path ? 'true' : undefined}
       data-pending={!folder && tree.pending === path ? '' : undefined}
       data-drop-dir={folder ? path : undefined} data-drop-target={folder && tree.drop?.directory === path ? '' : undefined}
-      draggable={kind === 'file' && !tree.narrow}
-      onDragStart={kind === 'file' ? (event) => tree.startMove(event, path) : undefined}
+      draggable={kind === 'file' && !tree.narrow && !tree.searching}
+      onDragStart={kind === 'file' && !tree.searching ? (event) => tree.startMove(event, path) : undefined}
       onClick={() => {
         if (!folder) tree.openFile(path);
         else {
@@ -105,13 +106,32 @@ function Directory({ path, depth, tree, onLoading }) {
   </>;
 }
 
+function MatchBranches({ branches, depth = 0, tree }) {
+  const nodes = [...branches.values()];
+  return <ul class="file-list">
+    {[...nodes.filter((node) => node.children), ...nodes.filter((node) => !node.children)].map((node) => node.children
+      ? <li key={node.path}>
+        <div class="file-row search-branch" style={{ '--depth': Math.min(depth, 8) }} title={node.name}>
+          <ChevronRight class="tree-caret" aria-hidden="true" />
+          <FolderOpen aria-hidden="true" /><FileName name={node.name} />
+        </div>
+        <MatchBranches branches={node.children} depth={depth + 1} tree={tree} />
+      </li>
+      : <Entry key={node.path} entry={node} depth={depth} tree={tree} />)}
+  </ul>;
+}
+
+const noMatches = [];
+
 export const parentDirectory = (path) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 export const openBeforeMoving = '请先关闭该文件的标签，再移动；未保存的草稿不会被自动关闭。';
 
 export function Explorer({ api, authenticated, openFile, active, pending, moveFile, canMove,
-  narrow, drawerOpen, drawerClose, closeDrawer, onDrawerKey, reveal, finishReveal }) {
+  narrow, drawerOpen, drawerClose, closeDrawer, onDrawerKey, reveal, finishReveal, obscured }) {
   const sidebar = useRef(null);
   const input = useRef(null);
+  const searchInput = useRef(null);
+  const matchArea = useRef(null);
   const job = useRef(null);
   const movingFile = useRef(null);
   const [busy, setBusy] = useState(false);
@@ -119,8 +139,41 @@ export function Explorer({ api, authenticated, openFile, active, pending, moveFi
   const [drop, setDrop] = useState(null);
   const [message, setMessage] = useState(null);
   const [changes, setChanges] = useState(() => new Map());
+  const composing = useRef(false);
+  const [query, setQuery] = useState('');
+  const [result, setResult] = useState(null);
+  const searching = [...query].length >= 2;
+  const searchVisible = authenticated && searching && !obscured && (!narrow || drawerOpen);
+  const request = useMemo(() => ({ query, showHidden, changes, searchVisible }), [query, showHidden, changes, searchVisible]);
+  const current = result?.request === request ? result : null;
+  const matches = current?.entries || noMatches;
+  const branches = useMemo(() => groupFileMatches(matches), [matches]);
+  const searchStatus = !searchVisible || current?.error ? '' : !current ? '正在查找…'
+    : current.limited ? (matches.length ? '搜索未完成，仅显示部分结果。' : '搜索未完成，在已搜索的目录中没有匹配。')
+    : matches.length ? `找到 ${matches.length} 个文件。` : '没有匹配的文件。';
+
+  useEffect(() => {
+    const { query, showHidden, searchVisible } = request;
+    if (!searchVisible) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = setTimeout(async () => {
+      const parameters = new URLSearchParams({ q: query });
+      if (showHidden) parameters.set('hidden', '1');
+      try {
+        const { entries, limited } = await api(`/api/fs/search?${parameters}`, { signal });
+        if (!signal.aborted) setResult({ request, entries, limited });
+      } catch (error) {
+        if (!signal.aborted) setResult({ request, error: error.message });
+      }
+    }, 220);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [api, request]);
 
   function refresh(...directories) {
+    if (matchArea.current?.contains(document.activeElement)) {
+      (drawerOpen ? drawerClose.current : searchInput.current)?.focus({ preventScroll: true });
+    }
     setChanges((old) => {
       const next = new Map(old);
       for (const directory of directories) next.set(directory, (next.get(directory) || 0) + 1);
@@ -274,13 +327,31 @@ export function Explorer({ api, authenticated, openFile, active, pending, moveFi
     openFile(path);
   }
 
-  return <aside id="file-explorer" class="explorer" ref={sidebar} data-open={drawerOpen ? '' : undefined} aria-label="文件浏览器"
+  const tree = { api, authenticated, active, pending, reveal: searching ? null : reveal, finishReveal,
+    openFile: openFromTree, changes, drop, startMove, narrow, showHidden, searching };
+
+  return <aside id="file-explorer" class="explorer" ref={sidebar} data-open={drawerOpen ? '' : undefined} aria-label="文件树"
     role={drawerOpen ? 'dialog' : undefined} aria-modal={drawerOpen ? 'true' : undefined} onKeyDown={onDrawerKey}
     onDragOver={dragOver} onDragLeave={(event) => {
       if (!event.currentTarget.contains(event.relatedTarget)) setDrop(null);
     }} onDrop={onDrop}>
-    <header class="explorer-header" data-drop-dir="" data-root-drop={drop?.directory === '' ? '' : undefined}>
-      <h2>文件树</h2>
+    <header class="explorer-header" data-root-drop={drop?.directory === '' ? '' : undefined}>
+      <h2 data-drop-dir="">文件树</h2>
+      {drawerOpen && <button type="button" class="drawer-close raised icon-button" ref={drawerClose} aria-label="关闭文件侧栏"
+        onClick={() => closeDrawer()}><X aria-hidden="true" /></button>}
+      <search class="explorer-search">
+        <form onSubmit={(event) => event.preventDefault()}>
+          <label class="visually-hidden" for="file-search">搜索文件名（至少两个字符）</label>
+          <input id="file-search" type="search" name="q" ref={searchInput} placeholder="搜索文件" autoComplete="off"
+            autocapitalize="off" autocorrect="off" spellcheck="false" maxLength={128} enterKeyHint="search"
+            onCompositionStart={() => { composing.current = true; }} onCompositionEnd={(event) => {
+              composing.current = false;
+              setQuery(event.currentTarget.value.trim());
+            }} onInput={(event) => {
+              if (!composing.current && !event.isComposing) setQuery(event.currentTarget.value.trim());
+            }} />
+        </form>
+      </search>
       <div class="explorer-actions">
         <input type="file" ref={input} hidden multiple onChange={(event) => {
           const files = Array.from(event.currentTarget.files);
@@ -293,17 +364,25 @@ export function Explorer({ api, authenticated, openFile, active, pending, moveFi
         </button>
         <button type="button" class="icon-button ghost" aria-disabled={busy} aria-label="上传文件到根目录" title="上传文件到根目录"
           onClick={() => { if (!job.current) input.current.click(); }}><Upload aria-hidden="true" /></button>
-        {drawerOpen && <button type="button" class="drawer-close raised icon-button" ref={drawerClose} aria-label="关闭文件侧栏"
-          onClick={() => closeDrawer()}><X aria-hidden="true" /></button>}
       </div>
     </header>
     <p class="visually-hidden" role="status">{pending ? `正在打开 ${pending}…` : ''}</p>
-    <div class="explorer-scroll">
-      <Directory path="" depth={0} tree={{ api, authenticated, active, pending, reveal, finishReveal, openFile: openFromTree, changes, drop, startMove, narrow, showHidden }} />
+    <p class="visually-hidden" role="status">{searchStatus}</p>
+    <div class="explorer-scroll" hidden={searching}>
+      <Directory path="" depth={0} tree={tree} />
       <div class="explorer-root-space" data-drop-dir="" aria-hidden="true" />
     </div>
+    {searching && <div class="explorer-scroll explorer-matches" ref={matchArea} aria-busy={!current}>
+      {!current ? <p class="tree-note search-progress" aria-hidden="true">正在查找…</p>
+        : current.error ? <p class="tree-note error" role="alert">{current.error}</p>
+        : <>
+          {(current.limited || !matches.length) && <p class="tree-note" aria-hidden="true">{searchStatus}</p>}
+          {!!matches.length && <MatchBranches branches={branches} tree={tree} />}
+        </>}
+      <div class="explorer-root-space" data-drop-dir="" aria-hidden="true" />
+    </div>}
     {drop && <p class="explorer-drop notice" aria-hidden="true">
-      {drop.directory === undefined ? '拖到目录行或「文件树」标题' : <>
+      {drop.directory === undefined ? (searching ? '拖到列表空白处或「文件树」标题' : '拖到目录行或「文件树」标题') : <>
         {drop.mode === 'upload' ? '松开上传到' : '松开移动到'} <FileName name={drop.directory || '/'} />
       </>}
     </p>}

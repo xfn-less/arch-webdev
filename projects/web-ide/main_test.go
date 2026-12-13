@@ -30,6 +30,7 @@ func TestHandlerRouting(t *testing.T) {
 		{http.MethodGet, "/", 204},
 		{http.MethodPost, "/", 405},
 		{http.MethodGet, "/api/fs/list", 401},
+		{http.MethodGet, "/api/fs/search?q=sample", 401},
 		{http.MethodPut, "/api/fs/write", 401},
 		{http.MethodGet, "/api/fs/media?path=sample.png", 401},
 		{http.MethodHead, "/api/fs/media?path=sample.png", 401},
@@ -97,6 +98,10 @@ func TestAuthenticatedFileTransfers(t *testing.T) {
 	cookie = login.Result().Cookies()[0]
 	request("POST", "/api/fs/upload?path=test.png", "\x00\x80\xff", "application/octet-stream", "", 201)
 	request("POST", "/api/fs/move", `{"path":"test.png","directory":"sub"}`, "application/json", "", 204)
+	matched := request("GET", "/api/fs/search?q=TEST", "", "", "", 200)
+	if !strings.Contains(matched.Body.String(), `"path":"sub/test.png"`) {
+		t.Fatalf("search did not find a nested regular file: %s", matched.Body)
+	}
 	media := request("GET", "/api/fs/media?path=sub%2Ftest.png", "", "", "bytes=1-2", 206)
 	if media.Header().Get("Content-Type") != "image/png" || media.Body.String() != "\x80\xff" {
 		t.Fatal("media handler did not return the expected type and raw byte range")

@@ -26,8 +26,9 @@ const (
 	maxTextBytes = 5 << 20
 	maxPathBytes = 4095
 	// A single input byte can take six JSON bytes (e.g. \u0001).
-	maxBodyBytes = 6*(maxTextBytes+maxPathBytes) + 1024
-	maxEntries   = 4096
+	maxBodyBytes   = 6*(maxTextBytes+maxPathBytes) + 1024
+	maxEntries     = 4096
+	saveTempPrefix = ".web-ide-save-"
 )
 
 var (
@@ -43,12 +44,15 @@ var (
 // API serves requests relative to root. It does not own or close root.
 // Use one API per workspace to serialize changes through the IDE.
 type API struct {
-	root    *os.Root
-	mu      sync.RWMutex
-	uploads chan struct{}
+	root     *os.Root
+	mu       sync.RWMutex
+	uploads  chan struct{}
+	searches chan struct{}
 }
 
-func New(root *os.Root) *API { return &API{root: root, uploads: make(chan struct{}, 3)} }
+func New(root *os.Root) *API {
+	return &API{root: root, uploads: make(chan struct{}, 3), searches: make(chan struct{}, 3)}
+}
 
 func (a *API) Register(mux *http.ServeMux) {
 	route := func(pattern, method string, handler http.HandlerFunc) {
@@ -65,6 +69,7 @@ func (a *API) Register(mux *http.ServeMux) {
 		})
 	}
 	route("/api/fs/list", http.MethodGet, a.list)
+	route("/api/fs/search", http.MethodGet, a.search)
 	route("/api/fs/read", http.MethodGet, a.read)
 	route("/api/fs/write", http.MethodPut, a.write)
 	route("/api/fs/media", http.MethodGet, a.media)
@@ -435,7 +440,7 @@ func (a *API) save(ctx context.Context, name string, data []byte, want string) e
 	if revision(current) != want {
 		return errConflict
 	}
-	f, tmp, err := createTemp(dir, ".web-ide-save-")
+	f, tmp, err := createTemp(dir, saveTempPrefix)
 	if err != nil {
 		return err
 	}

@@ -399,6 +399,7 @@ button.open-files-toggle:has(+ .open-files:popover-open) svg { rotate: 180deg; }
 
 .explorer {
   grid-area: files;
+  container: filetree / inline-size;
   position: relative;
   min-block-size: 0;
   min-inline-size: 0;
@@ -410,11 +411,24 @@ button.open-files-toggle:has(+ .open-files:popover-open) svg { rotate: 180deg; }
   flex: 0 0 var(--strip-height);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding-inline: .65rem;
+  gap: .35rem;
+  padding-inline: .5rem;
 }
-.explorer-header h2 { font-size: .8rem; font-weight: 650; color: var(--muted); }
-.explorer-actions { display: flex; gap: .25rem; }
+.explorer-header h2 { font-size: .8rem; font-weight: 650; color: var(--muted); white-space: nowrap; }
+.explorer-search { display: block; flex: 1; min-inline-size: 0; }
+.explorer-search input {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--control-size);
+  padding-inline: .4rem;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--field-edge);
+  border-radius: var(--control-radius);
+}
+.explorer-search input::placeholder { color: var(--muted); opacity: 1; }
+@container filetree (width < 11rem) { .explorer-header h2 { display: none; } }
+.explorer-actions { display: flex; flex: none; gap: .25rem; }
 .explorer-actions > button { touch-action: manipulation; }
 .explorer-actions > button[aria-disabled="true"] { cursor: progress; opacity: .65; }
 button.hidden-toggle[aria-pressed="false"] { color: var(--muted); }
@@ -480,6 +494,16 @@ button.file-row[aria-current]:active {
 .tree-caret[data-leaf] { visibility: hidden; }
 .tree-note { padding: .4rem .25rem .4rem calc(.25rem + var(--indent)); color: var(--muted); }
 .tree-note.error { color: var(--danger); }
+.search-progress { visibility: hidden; animation: file-pending 0s 350ms forwards; }
+.search-branch {
+  display: flex;
+  gap: .35rem;
+  align-items: center;
+  min-block-size: var(--control-size);
+  padding-inline: calc(.25rem + var(--indent)) .5rem;
+  color: var(--muted);
+}
+.search-branch .tree-caret { transform: rotate(90deg); }
 
 .splitter { position: relative; z-index: 2; touch-action: none; user-select: none; }
 /* The file handle sits on the editor side; the native thumb keeps its own hit area. */
@@ -641,10 +665,38 @@ button.file-row[aria-current]:active {
 .editor-host .cm-search > [name="replaceAll"] { grid-area: every; }
 @container editor (width < 38rem) {
   .editor-host .cm-panel.cm-search {
-    grid-template-columns: minmax(2.75rem, 1fr) repeat(3, max-content);
-    grid-template-areas: 'find next prev close' 'select case regex word' 'replace once every every';
+    grid-template-columns: minmax(0, 1fr) repeat(6, clamp(2rem, 20cqi - 2rem, var(--find-target)));
+    grid-template-areas: 'find next prev select case regex word' 'replace replace replace once every . close';
   }
-  .editor-host .cm-search > [name="select"] { justify-self: start; }
+  .editor-host .cm-panel.cm-search > :is(button, label) { min-inline-size: 0; }
+  .editor-host .cm-panel.cm-search > button[name="close"] { min-inline-size: 0; justify-self: stretch; }
+  .editor-host .cm-panel.cm-search > .cm-button { min-inline-size: 0; padding-inline: .1rem; }
+  /* Compact labels are visual only; keep the native button and checkbox names. */
+  .editor-host .cm-panel.cm-search > :is([name="next"], [name="prev"], [name="replaceAll"], label) { font-size: 0; }
+  .editor-host .cm-search > [name="next"]::before { content: '↓' / ''; }
+  .editor-host .cm-search > [name="prev"]::before { content: '↑' / ''; }
+  .editor-host .cm-search > [name="replaceAll"]::before { content: '全替' / ''; }
+  .editor-host .cm-search > label:has([name="case"])::before { content: 'Aa' / ''; }
+  .editor-host .cm-search > label:has([name="re"])::before { content: '.*' / ''; }
+  .editor-host .cm-search > label:has([name="word"])::before { content: '整词' / ''; }
+  .editor-host .cm-search > :is([name="replaceAll"], label)::before { font-size: .8rem; }
+  .editor-host .cm-search > :is([name="next"], [name="prev"])::before { font-size: 1rem; }
+  .editor-host .cm-search > label {
+    position: relative;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid transparent;
+  }
+  .editor-host .cm-search > label > input {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .editor-host .cm-search > label:has(:checked) { color: var(--focus); border-color: currentColor; }
+  .editor-host .cm-search > label:has(:focus-visible) { outline: 2px solid var(--focus); }
 }
 .editor-host .cm-editor .cm-searchMatch { color: inherit; background: var(--search-match); }
 .editor-host .cm-editor .cm-searchMatch-selected { outline: 1px solid currentColor; }
@@ -725,10 +777,10 @@ button.terminal-toggle:is(:hover, :active) { background: var(--rail); color: var
   .save-slot button.editor-find { display: inline-flex; }
   .editor-host .cm-panel.cm-search { --find-target: 2.75rem; --find-input-font: max(16px, 1rem); }
   .workbench[data-expanded] .editor-area:has(.cm-search:focus-within) {
-    flex-basis: min(100%, max(var(--editor-height), 11rem));
+    flex-basis: min(100%, max(var(--editor-height), 8rem));
   }
   /* WebKit may auto-zoom small editable targets. The terminal's rendered glyphs are independent. */
-  :is(.password-row input, .editor-host .cm-editor, .editor-host .cm-textfield,
+  :is(.password-row input, .explorer-search input, .editor-host .cm-editor, .editor-host .cm-textfield,
     .terminal-host .xterm .xterm-helper-textarea) { font-size: max(16px, 1rem); }
   .terminal-host .xterm .xterm-helper-textarea { min-inline-size: 1em; min-block-size: 1.15em; }
 }
@@ -817,6 +869,8 @@ button.terminal-toggle:is(:hover, :active) { background: var(--rail); color: var
     .explorer[data-open] { animation: drawer-in 160ms ease-out; }
     @keyframes drawer-in { from { transform: translateX(-100%); } }
   }
+  .explorer-header { padding-inline: .3rem; }
+  .explorer-header h2 { display: none; }
   button.drawer-close { display: inline-flex; flex: none; }
   .explorer:not([data-open]) { display: none; }
 }
@@ -825,7 +879,8 @@ button.terminal-toggle:is(:hover, :active) { background: var(--rail); color: var
 .workspace[data-terminal-only] > :is(.workbench-strip, .explorer, .splitter) { display: none; }
 
 @media (forced-colors: active) {
-  [data-material="raised"], button.primary, button.raised:not(:disabled), .password-row input { border-color: ButtonText; }
+  [data-material="raised"], button.primary, button.raised:not(:disabled), .password-row input, .explorer-search input { border-color: ButtonText; }
+  .editor-host .cm-search > label:has(:checked) { border-color: Highlight; }
   button.hidden-toggle[aria-pressed="true"] { border-color: Highlight; }
   .file-tab .tab-name[aria-current] { border-color: Highlight; }
   .drawer-backdrop { background: CanvasText; opacity: .35; forced-color-adjust: none; }

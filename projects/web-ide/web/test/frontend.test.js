@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ApiError, fileURL, request } from '../src/api.js';
+import { groupFileMatches } from '../src/file-search.js';
 import { readOpenTabs, rememberOpenTabs } from '../src/open-tabs.js';
 import { batchTerminalInput, inputFrame, outputBytes, resizeFrame, terminalURL } from '../src/terminal-protocol.js';
 
@@ -12,6 +13,20 @@ test('file API keeps paths in a single encoded query parameter', () => {
   const url = new URL(fileURL('read', path), 'https://example.test');
   assert.equal(url.pathname, '/api/fs/read');
   assert.deepEqual([...url.searchParams], [['path', path]]);
+});
+
+test('matching filenames keep full paths and only the relevant parent branches', () => {
+  const entries = ['a/deep/name.txt', 'a/second.txt', '__proto__/name.txt', 'root.md'].map((path) => ({
+    path, name: path.split('/').at(-1), kind: 'file',
+  }));
+  const roots = groupFileMatches(entries);
+  assert.deepEqual([...roots.keys()], ['a', '__proto__', 'root.md']);
+  const a = roots.get('a').children;
+  assert.deepEqual([...a.keys()], ['deep', 'second.txt']);
+  assert.equal(a.get('deep').path, 'a/deep');
+  assert.equal(a.get('deep').children.get('name.txt'), entries[0]);
+  assert.equal(roots.get('__proto__').children.get('name.txt'), entries[2]);
+  assert.equal(roots.get('root.md'), entries[3]);
 });
 
 test('login uses same-origin JSON and accepts a bodyless success', async (t) => {
