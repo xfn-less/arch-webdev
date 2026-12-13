@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { ChevronRight, FileText, FileWarning, Folder, FolderOpen } from 'lucide-preact';
 import { fileURL } from './api.js';
 
-function Entry({ entry, depth, active, openFile, directory }) {
+function Entry({ entry, depth, active, pending, openFile, directory }) {
   const [open, setOpen] = useState(false);
   const { kind, name, path } = entry;
   const folder = kind === 'dir';
@@ -12,16 +12,17 @@ function Entry({ entry, depth, active, openFile, directory }) {
     <button type="button" class="file-row ghost" style={{ '--depth': Math.min(depth, 8) }}
       disabled={unsupported} title={name} aria-expanded={folder ? open : undefined}
       aria-current={!folder && active === path ? 'true' : undefined}
+      data-pending={!folder && pending === path ? '' : undefined}
       onClick={() => folder ? setOpen(!open) : openFile(path)}>
       <ChevronRight class="tree-caret" data-leaf={!folder ? '' : undefined} aria-hidden="true" />
       <Icon aria-hidden="true" />
-      <span class="visually-hidden">{folder ? '目录' : unsupported ? '不支持' : '文件'} </span><span>{name}</span>
+      <span class="visually-hidden">{folder ? '目录' : unsupported ? '不支持' : '文件'} </span><span class="file-name">{name}</span>
     </button>
-    {folder && open && <Directory {...directory} path={path} depth={depth + 1} active={active} openFile={openFile} />}
+    {folder && open && <Directory {...directory} path={path} depth={depth + 1} active={active} pending={pending} openFile={openFile} />}
   </li>;
 }
 
-function Directory({ path, depth, api, authenticated, active, openFile }) {
+function Directory({ path, depth, api, authenticated, active, pending, openFile }) {
   const [listing, setListing] = useState({});
 
   useEffect(() => {
@@ -42,16 +43,18 @@ function Directory({ path, depth, api, authenticated, active, openFile }) {
     {!listing.error && !entries && <p class="tree-note" style={style} role="status">正在读取目录…</p>}
     {entries?.length === 0 && <p class="tree-note" style={style}>空目录</p>}
     {entries?.length > 0 && <ul class="file-list">
-      {entries.map((entry, index) => <Entry key={entry.path || index} entry={entry} depth={depth} active={active} openFile={openFile}
+      {entries.map((entry, index) => <Entry key={entry.path || index} entry={entry} depth={depth} active={active} pending={pending} openFile={openFile}
         directory={{ api, authenticated }} />)}
     </ul>}
   </>;
 }
 
 export function Explorer({ api, authenticated, openFile, active, pending, fileError }) {
-  return <div class="explorer-scroll">
-    {pending && <p class="notice" role="status">正在打开 {pending}…</p>}
-    {fileError && <p class="notice error" role="alert">{fileError}</p>}
-    <Directory api={api} authenticated={authenticated} path="" depth={0} active={active} openFile={openFile} />
-  </div>;
+  return <>
+    <p class="visually-hidden" role="status">{pending ? `正在打开 ${pending}…` : ''}</p>
+    <div class="explorer-scroll">
+      <Directory api={api} authenticated={authenticated} path="" depth={0} active={active} pending={pending} openFile={openFile} />
+    </div>
+    {fileError && <p class="explorer-error notice error" role="alert">{fileError}</p>}
+  </>;
 }

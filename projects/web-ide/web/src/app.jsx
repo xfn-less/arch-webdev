@@ -88,6 +88,16 @@ function updateSet(setter, path, present) {
   });
 }
 
+function revealActiveTab(strip) {
+  const tab = strip?.querySelector('[data-current]');
+  if (!tab) return null;
+  const left = tab.offsetLeft - strip.scrollLeft;
+  const right = left + tab.offsetWidth;
+  if (left < 0) strip.scrollLeft += left;
+  else if (right > strip.clientWidth) strip.scrollLeft += right - strip.clientWidth;
+  return tab.querySelector('.tab-name');
+}
+
 function Workspace({ authenticated, api, checkSession }) {
   const [files, setFiles] = useState([]);
   const [active, setActive] = useState(null);
@@ -145,9 +155,7 @@ function Workspace({ authenticated, api, checkSession }) {
     return () => narrow.removeEventListener('change', onResize);
   }, [drawerOpen]);
   useEffect(() => () => loading.current?.abort(), []);
-  useEffect(() => {
-    tabs.current?.querySelector('[data-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [active]);
+  useLayoutEffect(() => { revealActiveTab(tabs.current); }, [active]);
 
   function cancelRead() {
     loading.current?.abort();
@@ -156,12 +164,14 @@ function Workspace({ authenticated, api, checkSession }) {
   }
 
   function closeDrawer(cancel = true) {
-    if (!drawerOpen) return;
+    // A file read can finish after the viewport switches to the desktop sidebar.
+    if (fileToggle.current?.getAttribute('aria-expanded') !== 'true') return;
     if (cancel) cancelRead();
     setDrawerOpen(false);
     requestAnimationFrame(() => {
-      const tab = !cancel && tabs.current?.querySelector('[aria-current]');
-      (tab || fileToggle.current)?.focus({ preventScroll: true });
+      if (!fileToggle.current?.getClientRects().length) return;
+      const tab = !cancel && revealActiveTab(tabs.current);
+      (tab || fileToggle.current).focus({ preventScroll: true });
     });
   }
 

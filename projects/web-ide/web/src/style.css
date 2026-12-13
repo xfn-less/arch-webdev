@@ -204,8 +204,10 @@ button.raised[aria-pressed="true"]:not(:disabled) {
   --raised-top: #fff6da;
   --raised-bottom: #eee1b9;
   --raised-press: #e9d7a8;
+  --editor-lip: #fff5d2;
+  --editor-shadow: rgb(74 43 14 / .23);
   color: var(--ink);
-  background: var(--paper);
+  background: var(--rail);
   block-size: 100vh;
   block-size: var(--keyboard-height, 100dvh);
   display: grid;
@@ -218,7 +220,7 @@ button.raised[aria-pressed="true"]:not(:disabled) {
 @media (prefers-color-scheme: dark) {
   .workspace {
     --paper: #282828;
-    --rail: #302d2a;
+    --rail: #221f1d;
     --ink: #ebdbb2;
     --muted: #bdae93;
     --focus: #fabd2f;
@@ -234,6 +236,8 @@ button.raised[aria-pressed="true"]:not(:disabled) {
     --raised-top: #484136;
     --raised-bottom: #38332d;
     --raised-press: #312b25;
+    --editor-lip: #35312b;
+    --editor-shadow: rgb(0 0 0 / .58);
   }
 }
 .workbench-strip {
@@ -241,14 +245,20 @@ button.raised[aria-pressed="true"]:not(:disabled) {
   display: flex;
   align-items: center;
   min-inline-size: 0;
+  min-block-size: calc(var(--control-size) + .5rem);
   padding-inline: .3rem;
   gap: .35rem;
   background: var(--rail);
 }
 button.pane-switch { display: none; }
 .save-slot { flex: none; padding-block: .25rem; }
-.save-slot button { white-space: nowrap; }
-.file-tabs { display: flex; flex: 1; align-self: end; min-inline-size: 0; overflow: auto hidden; }
+.save-slot button { min-inline-size: 5.55rem; white-space: nowrap; }
+.save-slot button:disabled {
+  background: linear-gradient(var(--raised-top), var(--raised-bottom));
+  border-color: var(--raised-edge);
+  box-shadow: inset 0 1px var(--raised-highlight);
+}
+.file-tabs { position: relative; display: flex; flex: 1; align-self: end; min-inline-size: 0; overflow: auto hidden; }
 .file-tabs:not(:empty) { padding: .375rem .5rem 0; }
 .file-tab {
   --tab-foot: .5rem;
@@ -260,7 +270,10 @@ button.pane-switch { display: none; }
   padding-inline: .2rem;
   border-radius: .75rem .75rem 0 0;
 }
-.file-tab[data-current] { background: var(--paper); }
+.file-tab[data-current] {
+  background: linear-gradient(var(--editor-lip), var(--paper) 70%);
+  box-shadow: inset 0 1px var(--raised-highlight);
+}
 /* Concave feet extend the current bookmark into the canvas. */
 .file-tab[data-current]::before, .file-tab[data-current]::after {
   content: '';
@@ -292,24 +305,60 @@ button.pane-switch { display: none; }
 
 .explorer {
   grid-area: files;
+  position: relative;
   min-block-size: 0;
   min-inline-size: 0;
   display: flex;
   flex-direction: column;
   background: var(--rail);
 }
-.explorer-scroll { flex: 1; min-block-size: 0; overflow: auto; padding: .25rem; overscroll-behavior: contain; }
+.explorer-scroll { flex: 1; min-block-size: 0; overflow: auto; padding: .375rem; overscroll-behavior: contain; }
+.explorer-error {
+  position: absolute;
+  inset: auto .375rem max(.375rem, env(safe-area-inset-bottom));
+  z-index: 1;
+  max-block-size: 35%;
+  overflow: auto;
+  background: var(--paper);
+  border-radius: var(--control-radius);
+  box-shadow: var(--raised-key-shadow);
+}
 .drawer-backdrop, button.drawer-close { display: none; }
 .file-list { list-style: none; margin: 0; padding: 0; }
 .file-row, .tree-note { --indent: calc(var(--depth, 0) * .72rem); }
 button.file-row {
+  position: relative;
   justify-content: start;
   gap: .35rem;
   inline-size: 100%;
-  padding-inline: calc(.25rem + var(--indent)) .25rem;
+  padding-inline: calc(.25rem + var(--indent)) 1.15rem;
   text-align: start;
-  overflow-wrap: anywhere;
 }
+.file-row .file-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.file-row[aria-current] {
+  background: linear-gradient(var(--raised-top), var(--raised-bottom));
+  border-color: var(--raised-edge);
+  box-shadow: inset 0 1px var(--raised-highlight), var(--raised-key-shadow);
+  font-weight: inherit;
+}
+button.file-row[aria-current]:active {
+  background: var(--raised-press);
+  box-shadow: inset 0 1px 2px rgb(20 18 14 / .18);
+}
+.file-row[data-pending] { cursor: progress; }
+.file-row[data-pending]::after {
+  content: '';
+  position: absolute;
+  inset-inline-end: .45rem;
+  inset-block-start: calc(50% - 2px);
+  inline-size: 4px;
+  block-size: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  visibility: hidden;
+  animation: file-pending 0s 240ms forwards;
+}
+@keyframes file-pending { to { visibility: visible; } }
 .file-row .lucide { color: var(--muted); }
 .file-row .tree-caret { inline-size: .8rem; block-size: .8rem; }
 .file-row[aria-expanded="true"] .tree-caret { transform: rotate(90deg); }
@@ -320,7 +369,12 @@ button.file-row {
 .workbench { grid-area: work; }
 .workbench, .editor-area, .editor-pane, .terminal-panel { display: flex; flex-direction: column; min-block-size: 0; min-inline-size: 0; }
 .editor-area, .editor-pane { flex: 1; }
-.editor-area { background: var(--paper); }
+.editor-area {
+  position: relative;
+  z-index: 1;
+  background: var(--paper);
+  box-shadow: -3px 2px 7px -4px var(--editor-shadow), 0 4px 8px -4px var(--editor-shadow);
+}
 .editor-empty { flex: 1; display: grid; place-content: center; padding: 1rem; color: var(--muted); }
 .editor-host { flex: 1; min-block-size: 0; min-inline-size: 0; }
 .editor-host .cm-editor { block-size: 100%; color: var(--ink); }
@@ -354,7 +408,7 @@ button.terminal-launch {
   grid-area: work;
   justify-self: end;
   align-self: end;
-  z-index: 1;
+  z-index: 2;
   margin: .65rem;
   inline-size: 2.75rem;
   block-size: 2.75rem;
@@ -366,12 +420,12 @@ button.terminal-launch:active { transform: translateY(1px); }
 .workspace:has(.terminal-launch:not([data-started])) .conflict { padding-block-end: 3.75rem; }
 
 /* A bit of breathing room instead of a rule between editor and terminal. */
-.terminal-panel { flex: 0 0 42%; min-block-size: 8rem; padding-block-start: .45rem; }
+.terminal-panel { flex: 0 0 42%; min-block-size: 8rem; padding-block-start: .45rem; background: var(--rail); }
 .terminal-status { flex: 1; min-inline-size: 0; padding-inline: .25rem; color: var(--muted); font-size: .8rem; }
-.terminal-host { flex: 1; min-block-size: 0; overflow: hidden; background: var(--paper); }
+.terminal-host { flex: 1; min-block-size: 0; overflow: hidden; background: var(--rail); }
 .terminal-host > .xterm { block-size: 100%; }
 .terminal-host .xterm .xterm-viewport,
-.terminal-host .xterm .composition-view { color: inherit; background: var(--paper); }
+.terminal-host .xterm .composition-view { color: inherit; background: var(--rail); }
 .terminal-controls { display: flex; flex: none; align-items: center; gap: .25rem; padding: .3rem; }
 .terminal-controls > button { flex: none; margin-inline-start: auto; }
 .aux-keys { display: flex; flex: 1; min-inline-size: 0; overflow-x: auto; gap: .25rem; padding: 2px; }
@@ -389,13 +443,13 @@ button.terminal-launch:active { transform: translateY(1px); }
     display: block;
     position: fixed;
     inset: 0;
-    z-index: 2;
+    z-index: 3;
     background: rgb(0 0 0 / .32);
   }
   .explorer {
     position: fixed;
     inset: 0 auto auto 0;
-    z-index: 3;
+    z-index: 4;
     inline-size: min(19rem, 84vw);
     block-size: 100vh;
     block-size: var(--keyboard-height, 100dvh);
@@ -421,7 +475,7 @@ button.terminal-launch:active { transform: translateY(1px); }
   [data-material="raised"], button.primary, button.raised:not(:disabled), .password-row input, .conflict textarea { border-color: ButtonText; }
   .file-tab .tab-name[aria-current] { border-color: Highlight; }
   .drawer-backdrop { background: CanvasText; opacity: .35; forced-color-adjust: none; }
-  button[aria-current], button[aria-pressed="true"] { border-color: Highlight; }
+  button.file-row[aria-current], button[aria-current], button[aria-pressed="true"] { border-color: Highlight; }
   .tab-dirty { background: CanvasText; forced-color-adjust: none; }
   :where(button, input, textarea):focus-visible, .editor-host .cm-editor:has(.cm-content:focus-visible) { outline-color: Highlight; }
 }
