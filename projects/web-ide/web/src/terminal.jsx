@@ -4,7 +4,7 @@ import { ZoomIn, ZoomOut } from 'lucide-preact';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { revealHorizontalItem, watchHorizontalEdges } from './horizontal-scroll.js';
-import { inputFrame, outputBytes, resizeFrame, terminalURL } from './terminal-protocol.js';
+import { batchTerminalInput, outputBytes, resizeFrame, terminalURL } from './terminal-protocol.js';
 
 // Gruvbox: https://github.com/morhetz/gruvbox/blob/master/colors/gruvbox.vim
 const ansiKeys = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
@@ -34,8 +34,7 @@ const keyLabels = { '←': '左方向键', '↑': '上方向键', '↓': '下方
 
 const minFont = 10, maxFont = 22;
 
-export function TerminalPane({ compact, narrow, onDisconnect, onLeaveInput }) {
-  const panel = useRef(null);
+export function TerminalPane({ compact, narrow, connection, attempt, setConnection, onDisconnect, onLeaveInput }) {
   const host = useRef(null);
   const keys = useRef(null);
   const term = useRef(null);
@@ -44,10 +43,8 @@ export function TerminalPane({ compact, narrow, onDisconnect, onLeaveInput }) {
   const fontSize = narrow ? mobileFont : 16;
   const currentFont = useRef(fontSize);
   currentFont.current = fontSize;
-  const [attempt, setAttempt] = useState(0);
   const ctrlLatch = useRef(false);
   const [ctrl, setCtrl] = useState(false);
-  const [connection, setConnection] = useState('connecting');
 
   function setControl(enabled) {
     ctrlLatch.current = enabled;
@@ -66,6 +63,7 @@ export function TerminalPane({ compact, narrow, onDisconnect, onLeaveInput }) {
   useLayoutEffect(() => { applyFont.current?.(fontSize); }, [fontSize]);
 
   useEffect(() => {
+    setConnection('connecting');
     const hostElement = host.current;
     const scheme = matchMedia('(prefers-color-scheme: dark)');
     const terminal = new Terminal({
@@ -103,14 +101,18 @@ export function TerminalPane({ compact, narrow, onDisconnect, onLeaveInput }) {
     let wasCompact = false;
 
     function send(bytes) {
-      if (socket?.readyState === WebSocket.OPEN) socket.send(bytes);
+      if (!stopped && socket?.readyState === WebSocket.OPEN) socket.send(bytes);
     }
+
+    // xterm answers a TUI's palette and device queries in a burst, not one key at a time.
+    const pendingInput = batchTerminalInput(send);
 
     function updateSize() {
       const size = { cols: terminal.cols, rows: terminal.rows };
       const key = `${size.cols}x${size.rows}`;
       if (socket?.readyState === WebSocket.OPEN && key !== sizeSent) {
         sizeSent = key;
+        pendingInput.flush();
         send(resizeFrame(size));
       }
     }
@@ -184,9 +186,9 @@ export function TerminalPane({ compact, narrow, onDisconnect, onLeaveInput }) {
         setControl(false);
         if (/^[a-z]$/i.test(data)) data = String.fromCharCode(data.toUpperCase().charCodeAt(0) & 31);
       }
-      send(inputFrame(data));
+      pendingInput.append(data);
     });
-    const binary = terminal.onBinary((data) => send(inputFrame(Uint8Array.from(data, (char) => char.charCodeAt(0)))));
+    const binary = terminal.onBinary((data) => pendingInput.append(Uint8Array.from(data, (char) => char.charCodeAt(0))));
     const render = terminal.onRender(fitCompactHeight);
     const observer = new ResizeObserver(scheduleFit);
     observer.observe(hostElement);
@@ -194,6 +196,7 @@ export function TerminalPane({ compact, narrow, onDisconnect, onLeaveInput }) {
     window.addEventListener('pagehide', stop);
 
     return () => {
+      stopped = true;
       applyFont.current = null;
       window.removeEventListener('pagehide', stop);
       scheme.removeEventListener('change', updateTheme);
@@ -209,13 +212,7 @@ export function TerminalPane({ compact, narrow, onDisconnect, onLeaveInput }) {
       terminal.dispose();
       term.current = null;
     };
-  }, [attempt, onDisconnect, onLeaveInput]);
-
-  function restart() {
-    panel.current?.focus({ preventScroll: true });
-    setConnection('connecting');
-    setAttempt((value) => value + 1);
-  }
+  }, [attempt, setConnection, onDisconnect, onLeaveInput]);
 
   function keyPress(key) {
     const terminal = term.current;
@@ -231,15 +228,14 @@ export function TerminalPane({ compact, narrow, onDisconnect, onLeaveInput }) {
     }
   }
 
-  return <section id="terminal-panel" class="terminal-panel" ref={panel} tabIndex={-1} aria-label="终端" data-compact={compact ? '' : undefined}>
-    <div class="terminal-header">
-      <span class={connection === 'open' ? 'visually-hidden' : 'terminal-status'} role="status">
-        {{ open: '已连接', closed: '终端已断开。', connecting: '正在连接…' }[connection]}
-      </span>
-      {connection === 'closed' && <button type="button" class="terminal-restart raised" onClick={restart}>新建终端</button>}
-    </div>
-    <p id="terminal-keyboard-hint" class="visually-hidden">按 Esc 后再按 Tab 可返回终端展开或收起按钮。</p>
-    <div class="terminal-host" ref={host} data-compact={compact ? '' : undefined} />
+  return <section id="terminal-panel" class="terminal-panel" aria-label="终端" data-compact={compact ? '' : undefined}>
+    <p class="visually-hidden" role="status">{{ open: '已连接', closed: '终端已断开。', connecting: '正在连接…' }[connection]}</p>
+    <p id="terminal-keyboard-hint" class="visually-hidden">按 Esc 后再按 Tab 可返回终端按钮。</p>
+    <div class="terminal-host" ref={host} data-compact={compact ? '' : undefined} onClick={(event) => {
+      // Focus in the tap gesture itself, not in a timer after WebKit has lost user activation.
+      if (narrow && connection === 'open' && event.target.closest('.xterm-screen') &&
+          document.activeElement !== term.current?.textarea && !term.current?.hasSelection()) term.current?.focus();
+    }} />
     <div class="terminal-controls" hidden={compact}>
       <div class="aux-keys" ref={keys} role="group" aria-label="终端辅助键" hidden={connection !== 'open'} onFocusIn={(event) => {
         if (event.target.matches(':focus-visible')) revealHorizontalItem(keys.current, event.target, 18);

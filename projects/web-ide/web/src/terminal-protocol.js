@@ -18,6 +18,48 @@ export function inputFrame(data) {
   return frame(0, typeof data === 'string' ? encoder.encode(data) : data);
 }
 
+// Match the server's 32 KiB limit, including the one-byte frame tag.
+const maxInput = (32 << 10) - 1;
+
+export function batchTerminalInput(send) {
+  let parts = [];
+  let length = 0;
+  let scheduled = false;
+
+  function flush() {
+    if (!length) return;
+    const bytes = new Uint8Array(length + 1);
+    let offset = 1;
+    for (const part of parts) {
+      bytes.set(part, offset);
+      offset += part.length;
+    }
+    parts = [];
+    length = 0;
+    send(bytes);
+  }
+
+  function append(data) {
+    const bytes = typeof data === 'string' ? encoder.encode(data) : data;
+    for (let offset = 0; offset < bytes.length;) {
+      const end = Math.min(bytes.length, offset + maxInput - length);
+      parts.push(bytes.subarray(offset, end));
+      length += end - offset;
+      offset = end;
+      if (length === maxInput) flush();
+    }
+    if (length && !scheduled) {
+      scheduled = true;
+      queueMicrotask(() => {
+        scheduled = false;
+        flush();
+      });
+    }
+  }
+
+  return { append, flush };
+}
+
 export function resizeFrame({ cols, rows }) {
   return frame(1, encoder.encode(JSON.stringify({ cols, rows })));
 }

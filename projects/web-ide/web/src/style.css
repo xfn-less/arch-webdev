@@ -214,6 +214,7 @@ button.raised[aria-pressed="true"]:not(:disabled) {
   --strip-height: calc(var(--control-size) + .65rem);
   --split-hit: .4rem;
   position: relative;
+  inset-block-start: var(--keyboard-top, 0px);
   color: var(--ink);
   background: var(--rail);
   block-size: 100vh;
@@ -264,6 +265,32 @@ button.pane-switch, .mobile-file-name, .open-files { display: none; }
 button.open-files-toggle, .save-slot { flex: none; }
 /* Keep quick taps from invoking double-tap zoom; leave page pinch available. */
 button.open-files-toggle { touch-action: manipulation; }
+@media (width > 48rem) {
+  button.open-files-toggle, button.open-files-toggle:hover:not(:disabled) {
+    --tab-foot: .38rem;
+    position: relative;
+    align-self: end;
+    min-inline-size: calc(var(--control-size) + .45rem);
+    min-block-size: calc(var(--control-size) + .25rem);
+    margin-inline: var(--tab-foot);
+    border: 0;
+    border-radius: .4rem .4rem 0 0;
+    background: var(--paper);
+    box-shadow: var(--editor-elevation);
+  }
+  button.open-files-toggle:hover:not(:disabled) { color: var(--focus); }
+  button.open-files-toggle::before, button.open-files-toggle::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    inline-size: var(--tab-foot);
+    block-size: var(--tab-foot);
+    pointer-events: none;
+    background: radial-gradient(circle at var(--corner) 0, transparent calc(var(--tab-foot) - .5px), var(--paper) var(--tab-foot));
+  }
+  button.open-files-toggle::before { right: 100%; --corner: 0%; }
+  button.open-files-toggle::after { left: 100%; --corner: 100%; }
+}
 button.open-files-toggle[aria-expanded="true"] svg { rotate: 180deg; }
 button.open-files-toggle:has(+ .open-files:popover-open) svg { rotate: 180deg; }
 .save-button { white-space: nowrap; }
@@ -349,7 +376,7 @@ button.open-files-toggle:has(+ .open-files:popover-open) svg { rotate: 180deg; }
 .tab-parent { display: flex; flex-shrink: 2; min-inline-size: 0; max-inline-size: 42%; }
 .tab-close { --control-size: 1.75rem; flex: none; }
 .tab-close .lucide { inline-size: .875rem; block-size: .875rem; }
-.file-tab .tab-close {
+:is(.file-tab, .open-file-row) .tab-close {
   position: absolute;
   inset-block: 0;
   inset-inline-end: .12rem;
@@ -359,11 +386,12 @@ button.open-files-toggle:has(+ .open-files:popover-open) svg { rotate: 180deg; }
   background: color-mix(in srgb, var(--tab-cover) 97%, transparent);
 }
 @media (hover: hover) and (pointer: fine) {
-  .file-tab:not(:hover):not(:focus-within) .tab-close { opacity: 0; pointer-events: none; }
+  :is(.file-tab, .open-file-row):not(:hover):not(:focus-within) .tab-close { opacity: 0; pointer-events: none; }
+  .open-file-row:is(:hover, :focus-within) .tab-label { max-inline-size: calc(100% - 1.25rem); }
 }
 @media (hover: none) and (pointer: coarse) {
-  .file-tab .tab-name.ghost { padding-inline-end: 2.75rem; }
-  .file-tab .tab-close { --control-size: 2.75rem; }
+  :is(.file-tab, .open-file-row) .tab-name.ghost { padding-inline-end: 2.75rem; }
+  :is(.file-tab, .open-file-row) .tab-close { --control-size: 2.75rem; }
 }
 .tab-dirty { inline-size: .45rem; block-size: .45rem; flex: none; background: currentColor; border-radius: 50%; }
 
@@ -426,7 +454,7 @@ button.file-row {
   padding-inline: calc(.25rem + var(--indent)) 1.15rem;
   text-align: start;
 }
-button.file-row[aria-current], .open-file-row {
+button.file-row[aria-current], .open-file-row[data-current] {
   background: linear-gradient(var(--raised-top), var(--raised-bottom));
   border-color: var(--raised-edge);
   box-shadow: inset 0 1px var(--raised-highlight), var(--raised-key-shadow);
@@ -436,6 +464,8 @@ button.file-row[aria-current]:active {
   background: var(--raised-press);
   box-shadow: inset 0 1px 2px rgb(20 18 14 / .18);
 }
+.folder-loading { flex: none; visibility: hidden; }
+.file-row[aria-busy="true"] .folder-loading { animation: file-pending 0s 120ms forwards; }
 .file-row[data-pending] { cursor: progress; }
 .file-row[data-pending]::after {
   content: '';
@@ -473,7 +503,19 @@ button.file-row[aria-current]:active {
   margin-inline-end: var(--scroll-vertical);
   cursor: row-resize;
 }
-.splitter:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.splitter:focus-visible { outline: none; }
+.splitter:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+  background: var(--focus);
+  inline-size: 2rem;
+  block-size: 3px;
+  border-radius: 1rem;
+  pointer-events: none;
+}
+.splitter[aria-orientation="vertical"]:focus-visible::after { inline-size: 3px; block-size: 2rem; }
 .workbench { grid-area: work; }
 .workbench, .editor-area, .editor-pane, .terminal-panel { display: flex; flex-direction: column; min-block-size: 0; min-inline-size: 0; }
 .editor-area, .editor-pane { flex: 1; }
@@ -567,7 +609,8 @@ button.terminal-toggle {
   background: var(--rail);
   border: 0;
   border-radius: var(--notch-joint) var(--notch-joint) 0 0;
-  box-shadow: none;
+  box-shadow: inset 0 4px 6px -4px var(--editor-shadow), inset 4px 0 6px -4px var(--editor-shadow),
+    inset -4px 0 6px -4px var(--editor-shadow);
   outline-offset: -3px;
   touch-action: manipulation;
   pointer-events: none;
@@ -586,7 +629,9 @@ button.terminal-toggle {
   inline-size: var(--notch-joint);
   block-size: var(--notch-joint);
   pointer-events: none;
-  background: radial-gradient(circle at var(--corner) 0, transparent calc(var(--notch-joint) - .5px), var(--rail) var(--notch-joint));
+  background: radial-gradient(circle at var(--corner) 0,
+    transparent calc(var(--notch-joint) - .5px), var(--editor-shadow) var(--notch-joint), transparent calc(var(--notch-joint) + 4px)),
+    radial-gradient(circle at var(--corner) 0, transparent calc(var(--notch-joint) - .5px), var(--rail) var(--notch-joint));
 }
 .terminal-toggle::before { right: 100%; --corner: 0%; }
 .terminal-toggle::after { left: 100%; --corner: 100%; }
@@ -594,9 +639,6 @@ button.terminal-toggle:is(:hover, :active) { background: var(--rail); color: var
 
 .terminal-panel { flex: 1; background: var(--rail); }
 .terminal-panel[data-compact] { flex: none; }
-.terminal-header { display: flex; flex: none; justify-content: end; align-items: center; gap: .3rem; }
-.terminal-status { flex: 1; min-inline-size: 0; padding-inline: .3rem; color: var(--muted); font-size: .8rem; }
-button.terminal-restart { outline-offset: -2px; }
 .terminal-host { flex: 1; min-block-size: 0; overflow: hidden; background: var(--rail); }
 .terminal-host[data-compact] { flex: 0 0 var(--compact-height, 44px); }
 .terminal-host > .xterm { block-size: 100%; }
@@ -622,11 +664,12 @@ button.terminal-restart { outline-offset: -2px; }
   /* WebKit may auto-zoom small editable targets. The terminal's rendered glyphs are independent. */
   :is(.password-row input, .editor-host .cm-editor, .editor-host .cm-textfield,
     .conflict textarea, .terminal-host .xterm .xterm-helper-textarea) { font-size: max(16px, 1rem); }
+  .terminal-host .xterm .xterm-helper-textarea { min-inline-size: 1em; min-block-size: 1.15em; }
 }
 
 .open-files {
   position: fixed;
-  inset: calc(env(safe-area-inset-top) + var(--strip-height) + .25rem) max(.3rem, env(safe-area-inset-right)) auto auto;
+  inset: calc(var(--keyboard-top, 0px) + env(safe-area-inset-top) + var(--strip-height) + .25rem) max(.3rem, env(safe-area-inset-right)) auto auto;
   z-index: 4;
   margin: 0;
   inline-size: max-content;
@@ -646,21 +689,23 @@ button.terminal-restart { outline-offset: -2px; }
 .open-files:popover-open { display: block; }
 .open-files-title { padding: .35rem .5rem; color: var(--muted); }
 .open-file-row {
+  --tab-cover: var(--rail);
+  position: relative;
   display: flex;
   min-inline-size: 0;
   margin-block-end: .25rem;
-  border: 1px solid var(--raised-edge);
+  border: 1px solid transparent;
   border-radius: var(--control-radius);
 }
-.open-file-row[data-current] { background: var(--selected); border-color: var(--field-edge); }
+.open-file-row[data-current] { --tab-cover: var(--raised-bottom); }
 .open-file-row .tab-name { flex: 1; min-inline-size: 0; justify-content: start; text-align: start; font-family: var(--mono); outline-offset: -2px; }
-.open-file-row .tab-close { --control-size: 2.75rem; outline-offset: -2px; }
 
 @media (max-width: 48rem) {
   .workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'strip' 'work'; }
   button.pane-switch { display: inline-flex; flex: none; }
   .tab-strip, .save-button kbd { display: none; }
   .save-slot .save-button { padding-inline: 0; }
+  button.open-files-toggle { background: linear-gradient(var(--raised-top), var(--raised-bottom)); border-color: var(--raised-edge); }
   .mobile-file-name { display: flex; flex: 1; min-inline-size: 0; font-family: var(--mono); }
   .splitter[aria-orientation="horizontal"] {
     --split-hit: 1.5rem;
@@ -694,7 +739,7 @@ button.terminal-restart { outline-offset: -2px; }
   }
   .explorer {
     position: fixed;
-    inset: 0 auto auto 0;
+    inset: var(--keyboard-top, 0px) auto auto 0;
     z-index: 4;
     inline-size: min(19rem, 84vw);
     block-size: 100vh;
@@ -723,10 +768,10 @@ button.terminal-restart { outline-offset: -2px; }
     --scroll-active: Highlight;
   }
   .terminal-host .xterm .xterm-scrollable-element > .scrollbar > .slider { background: ButtonText !important; }
-  .open-files, .open-file-row { border-color: ButtonText; }
+  .open-files { border-color: ButtonText; }
   .open-file-row[data-current] { border-color: Highlight; }
   .splitter[aria-orientation="horizontal"]::before { background: ButtonText; forced-color-adjust: none; }
   button.terminal-toggle { border: 1px solid ButtonText; }
-  .splitter:focus-visible { outline-color: Highlight; }
+  .splitter:focus-visible::after { background: Highlight; forced-color-adjust: none; }
   :where(button, input, textarea):focus-visible { outline-color: Highlight; }
 }

@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { ChevronDown, Eye, EyeOff, FolderOpen, SquareCode, Terminal, X } from 'lucide-preact';
+import { ChevronDown, Eye, EyeOff, FolderOpen, RotateCw, SquareCode, Terminal, X } from 'lucide-preact';
 import { ApiError, fileURL, request } from './api.js';
 import { EditorPane, SaveButton } from './editor.jsx';
 import { Explorer, openBeforeMoving } from './explorer.jsx';
@@ -62,22 +62,26 @@ function useKeyboardViewport() {
     if (!viewport) return;
     const narrow = matchMedia(narrowWorkspace);
     const root = document.documentElement;
+    function clear() {
+      root.style.removeProperty('--keyboard-height');
+      root.style.removeProperty('--keyboard-top');
+    }
     function update() {
-      // A shrinking visual viewport at scale 1 may indicate a soft keyboard.
-      // Do not resize the layout to follow pinch zoom.
+      // Apply keyboard size and pan together, but never chase a pinch-zoomed viewport.
       if (narrow.matches && Math.abs(viewport.scale - 1) < 0.01 && root.clientHeight - viewport.height > 100) {
         root.style.setProperty('--keyboard-height', `${viewport.height}px`);
-      } else {
-        root.style.removeProperty('--keyboard-height');
-      }
+        root.style.setProperty('--keyboard-top', `${Math.max(0, viewport.offsetTop)}px`);
+      } else clear();
     }
     update();
     viewport.addEventListener('resize', update);
+    viewport.addEventListener('scroll', update);
     window.addEventListener('resize', update);
     return () => {
       viewport.removeEventListener('resize', update);
+      viewport.removeEventListener('scroll', update);
       window.removeEventListener('resize', update);
-      root.style.removeProperty('--keyboard-height');
+      clear();
     };
   }, []);
 }
@@ -125,6 +129,8 @@ function Workspace({ authenticated, api, checkSession }) {
   const [pending, setPending] = useState(null);
   const [fileError, setFileError] = useState('');
   const [terminalExpanded, setTerminalExpanded] = useState(true);
+  const [connection, setConnection] = useState('connecting');
+  const [attempt, setAttempt] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isNarrow, setIsNarrow] = useState(() => matchMedia(narrowWorkspace).matches);
   const [saveSlot, setSaveSlot] = useState(null);
@@ -369,11 +375,16 @@ function Workspace({ authenticated, api, checkSession }) {
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
-  const TerminalIcon = terminalExpanded ? ChevronDown : Terminal;
+  const terminalClosed = connection === 'closed';
+  const TerminalIcon = terminalClosed ? RotateCw : terminalExpanded ? ChevronDown : Terminal;
+  const terminalAction = terminalClosed ? '新建终端' : terminalExpanded ? '收起终端' : '展开终端';
   // Leave space for controls and output even when a soft keyboard shrinks the workbench.
   const terminalMinimum = Math.min(isNarrow ? 160 : 128, workHeight * .6);
   const maxEditor = workHeight ? Math.min(72, Math.floor(100 * (workHeight - terminalMinimum) / workHeight)) : 72;
   const visibleEditor = Math.min(editorHeight, maxEditor);
+  const saveControl = <div key="save" class="save-slot" ref={setSaveSlot}>
+    {(!active || files.some((file) => file.path === active && file.media)) && <SaveButton disabled />}
+  </div>;
 
   return <div class="workspace" hidden={!authenticated}
     style={{ '--tree-width': `${treeWidth}%`, '--editor-height': `${visibleEditor}%` }}>
@@ -389,10 +400,8 @@ function Workspace({ authenticated, api, checkSession }) {
         }}>{!isNarrow && renderTabs(false)}</div>
       </div>
       <div class="mobile-file-name" title={active ?? undefined}>{active && <FileName name={active.split('/').at(-1)} />}</div>
-      <div class="save-slot" ref={setSaveSlot}>
-        {(!active || files.some((file) => file.path === active && file.media)) && <SaveButton disabled />}
-      </div>
-      <button type="button" class="open-files-toggle raised icon-button" ref={listToggle} aria-label="打开的文件" title="打开的文件"
+      {isNarrow && saveControl}
+      <button type="button" class="open-files-toggle icon-button" ref={listToggle} aria-label="打开的文件" title="打开的文件"
         popovertarget={nativePopover ? 'open-files' : undefined} aria-controls="open-files"
         aria-expanded={nativePopover ? undefined : fallbackList}
         onClick={nativePopover ? undefined : () => setFallbackList((open) => !open)}><ChevronDown aria-hidden="true" /></button>
@@ -401,6 +410,7 @@ function Workspace({ authenticated, api, checkSession }) {
         <h2 id="open-files-title" class="open-files-title" tabIndex={-1}>打开的文件</h2>
         {files.length ? renderTabs(true) : <p class="notice">没有打开的文件</p>}
       </section>
+      {!isNarrow && saveControl}
     </div>
     {drawerOpen && <div class="drawer-backdrop" aria-hidden="true" onClick={() => closeDrawer()} />}
     <Explorer api={api} authenticated={authenticated} openFile={openFile} active={active} pending={pending} fileError={fileError}
@@ -416,16 +426,20 @@ function Workspace({ authenticated, api, checkSession }) {
       </div>
       <div class="terminal-toggle-slot">
         <button type="button" class="terminal-toggle icon-button" ref={terminalToggle}
-          aria-label={terminalExpanded ? '收起终端' : '展开终端'} title={terminalExpanded ? '收起终端' : '展开终端'}
-          aria-expanded={terminalExpanded} aria-controls="terminal-panel" onClick={(event) => {
+          aria-label={terminalAction} title={terminalAction}
+          aria-expanded={terminalClosed ? undefined : terminalExpanded} aria-controls="terminal-panel" onClick={(event) => {
             event.currentTarget.focus({ preventScroll: true });
-            setTerminalExpanded((open) => !open);
+            if (terminalClosed) {
+              setConnection('connecting');
+              setAttempt((previous) => previous + 1);
+            } else setTerminalExpanded((open) => !open);
           }}>
           <span class="terminal-toggle-hit" aria-hidden="true"><TerminalIcon /></span>
         </button>
       </div>
       {terminalExpanded && <Splitter label="编辑区高度" controls="editor-area" value={visibleEditor} min={25} max={maxEditor} onResize={setEditorHeight} />}
-      {authenticated && <TerminalPane compact={!terminalExpanded} narrow={isNarrow} onDisconnect={checkSession} onLeaveInput={focusTerminalToggle} />}
+      {authenticated && <TerminalPane compact={!terminalExpanded} narrow={isNarrow} connection={connection} attempt={attempt}
+        setConnection={setConnection} onDisconnect={checkSession} onLeaveInput={focusTerminalToggle} />}
     </main>
   </div>;
 }

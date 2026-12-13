@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ApiError, fileURL, request } from '../src/api.js';
-import { inputFrame, outputBytes, resizeFrame, terminalURL } from '../src/terminal-protocol.js';
+import { batchTerminalInput, inputFrame, outputBytes, resizeFrame, terminalURL } from '../src/terminal-protocol.js';
 
 const decode = new TextDecoder();
 
@@ -71,4 +71,31 @@ test('terminal frame tags distinguish UTF-8 input, raw bytes and resize JSON', (
   assert.deepEqual(JSON.parse(decode.decode(resize.subarray(1))), size);
   assert.equal(outputBytes(resize.buffer), null);
   assert.equal(outputBytes(new ArrayBuffer(0)), null);
+});
+
+test('terminal coalesces a palette-query burst into one ordered binary frame', async () => {
+  const sent = [];
+  const pending = batchTerminalInput((frame) => sent.push(frame));
+  const replies = Array.from({ length: 20 }, (_, i) => `\x1b]4;${i};rgb:aaaa/bbbb/cccc\x07`);
+  for (const reply of replies) pending.append(reply);
+  assert.equal(sent.length, 0);
+  await Promise.resolve();
+  assert.deepEqual(sent, [inputFrame(replies.join(''))]);
+});
+
+test('terminal flushes before resize and caps frames without changing bytes', async () => {
+  const sent = [];
+  const pending = batchTerminalInput((frame) => sent.push(frame));
+  pending.append('中');
+  pending.append(Uint8Array.of(255));
+  pending.flush();
+  const resize = resizeFrame({ cols: 80, rows: 2 });
+  sent.push(resize);
+  const large = Uint8Array.from({ length: 65540 }, (_, i) => i % 256);
+  pending.append(large);
+  await Promise.resolve();
+  assert.deepEqual(sent[0], Uint8Array.of(0, 228, 184, 173, 255));
+  assert.equal(sent[1], resize);
+  assert.deepEqual(sent.slice(2).map((frame) => frame.length), [32768, 32768, 7]);
+  assert.deepEqual(Buffer.concat(sent.slice(2).map((frame) => frame.subarray(1))), Buffer.from(large));
 });

@@ -13,6 +13,7 @@ function dropMode(transfer, movingFile) {
 
 function Entry({ entry, depth, tree }) {
   const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
   const { kind, name, path } = entry;
   const folder = kind === 'dir';
   const unsupported = kind === 'unsupported';
@@ -21,21 +22,30 @@ function Entry({ entry, depth, tree }) {
     <button type="button" class="file-row ghost" style={{ '--depth': Math.min(depth, 8) }}
       disabled={unsupported} title={name} aria-label={`${folder ? '目录' : unsupported ? '不支持' : '文件'} ${name}`}
       aria-expanded={folder ? open : undefined}
+      aria-busy={open && loading ? 'true' : undefined}
       aria-current={!folder && tree.active === path ? 'true' : undefined}
       data-pending={!folder && tree.pending === path ? '' : undefined}
       data-drop-dir={folder ? path : undefined} data-drop-target={folder && tree.drop?.directory === path ? '' : undefined}
       draggable={kind === 'file' && !tree.narrow}
       onDragStart={kind === 'file' ? (event) => tree.startMove(event, path) : undefined}
-      onClick={() => folder ? setOpen(!open) : tree.openFile(path)}>
+      onClick={() => {
+        if (!folder) tree.openFile(path);
+        else {
+          setLoading(!open);
+          setOpen(!open);
+        }
+      }}>
       <ChevronRight class="tree-caret" data-leaf={!folder ? '' : undefined} aria-hidden="true" />
       <Icon aria-hidden="true" />
       <FileName name={name} />
+      {folder && <span class="folder-loading" aria-hidden="true">…</span>}
     </button>
-    {folder && open && <Directory path={path} depth={depth + 1} tree={tree} />}
+    {folder && <span class="visually-hidden" role="status">{open && loading ? `正在读取目录：${name}` : ''}</span>}
+    {folder && open && <Directory path={path} depth={depth + 1} tree={tree} onLoading={setLoading} />}
   </li>;
 }
 
-function Directory({ path, depth, tree }) {
+function Directory({ path, depth, tree, onLoading }) {
   const [listing, setListing] = useState({});
   const { api, authenticated } = tree;
   const revision = tree.changes.get(path);
@@ -43,19 +53,22 @@ function Directory({ path, depth, tree }) {
   useEffect(() => {
     if (!authenticated) return;
     const controller = new AbortController();
+    onLoading?.(true);
     api(fileURL('list', path), { signal: controller.signal }).then(({ entries }) => {
       if (!controller.signal.aborted) setListing({ entries });
     }).catch((error) => {
       if (!controller.signal.aborted) setListing((old) => ({ ...old, error: error.message }));
+    }).finally(() => {
+      if (!controller.signal.aborted) onLoading?.(false);
     });
     return () => controller.abort();
-  }, [api, authenticated, path, revision]);
+  }, [api, authenticated, path, revision, onLoading]);
 
   const style = { '--depth': Math.min(depth, 8) };
   const entries = listing.entries;
   return <>
     {listing.error && <p class="tree-note error" style={style} role="alert">{listing.error}</p>}
-    {!listing.error && !entries && <p class="tree-note" style={style} role="status">正在读取目录…</p>}
+    {!path && !listing.error && !entries && <p class="tree-note" style={style} role="status">正在读取目录…</p>}
     {entries?.length === 0 && <p class="tree-note" style={style}>空目录</p>}
     {entries?.length > 0 && <ul class="file-list">
       {entries.map((entry, index) => <Entry key={entry.path || index} entry={entry} depth={depth} tree={tree} />)}

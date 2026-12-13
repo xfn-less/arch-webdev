@@ -19,8 +19,7 @@ export function Splitter({ vertical, label, controls, value, min, max, onResize 
       const size = sizeOf(handle);
       if (!size) return;
       event.preventDefault();
-      // Keep the phone's soft keyboard (and current input) in place while dragging.
-      if (event.pointerType === 'mouse') handle.focus({ preventScroll: true });
+      // Pointer drags don't move focus away from the current editor/terminal input.
       handle.setPointerCapture(event.pointerId);
       drag.current = { id: event.pointerId, start: event[coordinate], value, size };
     }} onPointerMove={(event) => {
