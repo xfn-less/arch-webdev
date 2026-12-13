@@ -1,8 +1,8 @@
 import { render } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, Files, FolderOpen, Save, SquareCode, Terminal, X } from 'lucide-preact';
+import { ChevronDown, Eye, EyeOff, FolderOpen, SquareCode, Terminal, X } from 'lucide-preact';
 import { fileURL, request } from './api.js';
-import { EditorPane } from './editor.jsx';
+import { EditorPane, SaveButton } from './editor.jsx';
 import { Explorer } from './explorer.jsx';
 import { Splitter } from './splitter.jsx';
 import { TerminalPane } from './terminal.jsx';
@@ -89,19 +89,24 @@ function updateSet(setter, path, present) {
   });
 }
 
-function revealActiveTab(strip) {
-  const tab = strip?.querySelector('[data-current]');
-  if (!tab) return null;
-  const gap = 16; // Keep the selected tab clear of the overflow fades.
+function revealTab(strip, tab) {
+  if (!tab || !strip.clientWidth) return;
+  const gap = Math.min(32, Math.max(0, (strip.clientWidth - tab.offsetWidth) / 2));
   const left = tab.offsetLeft - strip.scrollLeft;
   const right = left + tab.offsetWidth;
   if (left < gap) strip.scrollLeft += left - gap;
   else if (right > strip.clientWidth - gap) strip.scrollLeft += right - strip.clientWidth + gap;
+}
+
+function revealActiveTab(strip) {
+  const tab = strip?.querySelector('[data-current]');
+  if (!tab) return null;
+  revealTab(strip, tab);
   return tab.querySelector('.tab-name');
 }
 
-function TabRow({ path, label, active, dirty, saving, select, close, mobile }) {
-  return <div class={mobile ? 'open-file-row' : 'file-tab'} data-current={active ? '' : undefined}>
+function TabRow({ path, label, active, dirty, saving, select, close, inList }) {
+  return <div class={inList ? 'open-file-row' : 'file-tab'} data-current={active ? '' : undefined}>
     <button type="button" class="tab-name ghost" aria-current={active ? 'true' : undefined} title={path} onClick={select}>
       {dirty && <><span class="tab-dirty" aria-hidden="true" /><span class="visually-hidden">未保存：</span></>}
       <span>{label}</span>
@@ -135,8 +140,7 @@ function Workspace({ authenticated, api, checkSession }) {
   const fileToggle = useRef(null);
   const drawerClose = useRef(null);
   const editorArea = useRef(null);
-  const expandTerminal = useRef(null);
-  const collapseTerminal = useRef(null);
+  const terminalToggle = useRef(null);
   const nameCounts = new Map();
   for (const { path } of files) {
     const name = path.split('/').at(-1);
@@ -145,7 +149,7 @@ function Workspace({ authenticated, api, checkSession }) {
   const reportDirty = useCallback((path, changed) => updateSet(setDirty, path, changed), []);
   const reportSaving = useCallback((path, changed) => updateSet(setSaving, path, changed), []);
   const focusTerminalToggle = useCallback(() => {
-    (expandTerminal.current || collapseTerminal.current)?.focus({ preventScroll: true });
+    terminalToggle.current?.focus({ preventScroll: true });
   }, []);
 
   useEffect(() => {
@@ -181,14 +185,8 @@ function Workspace({ authenticated, api, checkSession }) {
     const strip = tabs.current;
     const frame = strip.parentElement;
     function update() {
-      // Compare content to the full strip, not the narrower strip with arrow gutters.
-      frame.toggleAttribute('data-overflow', frame.clientWidth > 0 && strip.scrollWidth > frame.clientWidth + 1);
       const left = strip.scrollLeft > 1;
       const right = strip.clientWidth > 0 && strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 1;
-      const focused = document.activeElement;
-      if ((!left && focused?.matches('.tabs-back')) || (!right && focused?.matches('.tabs-forward'))) {
-        strip.focus({ preventScroll: true });
-      }
       frame.toggleAttribute('data-more-left', left);
       frame.toggleAttribute('data-more-right', right);
     }
@@ -223,8 +221,8 @@ function Workspace({ authenticated, api, checkSession }) {
   }
 
   useLayoutEffect(() => {
-    if (!authenticated || !isNarrow || drawerOpen) hideFilesList();
-  }, [authenticated, isNarrow, drawerOpen]);
+    if (!authenticated || drawerOpen) hideFilesList();
+  }, [authenticated, drawerOpen]);
 
   useEffect(() => {
     if (!fallbackList) return;
@@ -325,21 +323,23 @@ function Workspace({ authenticated, api, checkSession }) {
     return true;
   }
 
-  function renderTabs(mobile) {
-    return files.map(({ path }) => {
+  function renderTabs(inList) {
+    return files.map(({ path }, index) => {
       const name = path.split('/').at(-1);
       const parent = path.slice(0, path.lastIndexOf('/') + 1) || '/';
       return <TabRow key={path} path={path} label={nameCounts.get(name) > 1 ? `${name} · ${parent}` : name}
-        active={active === path} dirty={dirty.has(path)} saving={saving.has(path)} mobile={mobile}
+        active={active === path} dirty={dirty.has(path)} saving={saving.has(path)} inList={inList}
         select={() => {
           selectFile(path);
-          if (mobile) hideFilesList(true);
+          if (inList) hideFilesList(true);
         }} close={() => {
           if (!closeFile(path)) return;
           requestAnimationFrame(() => {
-            const group = mobile ? filesList.current : tabs.current;
-            const target = mobile ? group?.querySelector('[aria-current]') || group?.querySelector('.open-files-title') : revealActiveTab(group) || group;
-            target?.focus({ preventScroll: true });
+            const group = inList ? filesList.current : tabs.current;
+            if (!group?.getClientRects().length || document.activeElement !== document.body) return;
+            const names = group.querySelectorAll('.tab-name');
+            const target = names[Math.min(index, names.length - 1)] || (inList ? group.querySelector('.open-files-title') : group);
+            target?.focus();
           });
         }} />;
     });
@@ -350,11 +350,7 @@ function Workspace({ authenticated, api, checkSession }) {
     const update = () => {
       const focused = document.activeElement;
       if (media.matches && editorArea.current?.contains(focused)) setTerminalExpanded(false);
-      if (!media.matches && (focused === listToggle.current || filesList.current?.contains(focused))) {
-        requestAnimationFrame(() => {
-          (revealActiveTab(tabs.current) || tabs.current)?.focus({ preventScroll: true });
-        });
-      } else if (media.matches && tabs.current?.parentElement.contains(focused)) {
+      if (media.matches && tabs.current?.contains(focused)) {
         requestAnimationFrame(() => listToggle.current?.focus({ preventScroll: true }));
       }
       setIsNarrow(media.matches);
@@ -369,16 +365,7 @@ function Workspace({ authenticated, api, checkSession }) {
     if (isNarrow) setTerminalExpanded(false);
   }
 
-  function toggleTerminal(expanded) {
-    setTerminalExpanded(expanded);
-    const target = expanded ? collapseTerminal : expandTerminal;
-    requestAnimationFrame(() => target.current?.focus({ preventScroll: true }));
-  }
-
-  function scrollTabs(direction) {
-    const strip = tabs.current;
-    strip.scrollLeft += direction * Math.max(140, strip.clientWidth * .75);
-  }
+  const TerminalIcon = terminalExpanded ? ChevronDown : Terminal;
 
   return <div class="workspace" hidden={!authenticated}
     style={{ '--tree-width': `${treeWidth}%`, '--editor-height': `${editorHeight}%` }}>
@@ -389,24 +376,22 @@ function Workspace({ authenticated, api, checkSession }) {
           setDrawerOpen(true);
         }}><FolderOpen aria-hidden="true" /></button>
       <div class="tab-strip">
-        <div id="file-tabs" class="file-tabs" ref={tabs} tabIndex={-1} role="group" aria-label="打开的文件">{!isNarrow && renderTabs(false)}</div>
-        <button type="button" class="tabs-edge tabs-back icon-button" aria-label="向左滚动标签" aria-controls="file-tabs"
-          onClick={() => scrollTabs(-1)}><ChevronLeft aria-hidden="true" /></button>
-        <button type="button" class="tabs-edge tabs-forward icon-button" aria-label="向右滚动标签" aria-controls="file-tabs"
-          onClick={() => scrollTabs(1)}><ChevronRight aria-hidden="true" /></button>
+        <div class="file-tabs" ref={tabs} tabIndex={-1} role="group" aria-label="文件标签" onFocusIn={(event) => {
+          if (event.target.matches(':focus-visible')) revealTab(tabs.current, event.target.closest('.file-tab'));
+        }}>{!isNarrow && renderTabs(false)}</div>
       </div>
       <div class="mobile-file-name" title={active ?? undefined}>{active?.split('/').at(-1)}</div>
       <div class="save-slot" ref={setSaveSlot}>
-        {isNarrow && !active && <button type="button" class="primary raised" disabled><Save aria-hidden="true" />保存</button>}
+        {!active && <SaveButton disabled />}
       </div>
       <button type="button" class="open-files-toggle raised icon-button" ref={listToggle} aria-label="打开的文件" title="打开的文件"
         popovertarget={nativePopover ? 'open-files' : undefined} aria-controls="open-files"
         aria-expanded={nativePopover ? undefined : fallbackList}
-        onClick={nativePopover ? undefined : () => setFallbackList(!fallbackList)}><Files aria-hidden="true" /></button>
+        onClick={nativePopover ? undefined : () => setFallbackList((open) => !open)}><ChevronDown aria-hidden="true" /></button>
       <section id="open-files" ref={filesList} class="open-files" aria-labelledby="open-files-title"
         popover={nativePopover ? 'auto' : undefined} hidden={!nativePopover && !fallbackList}>
         <h2 id="open-files-title" class="open-files-title" tabIndex={-1}>打开的文件</h2>
-        {isNarrow && (files.length ? renderTabs(true) : <p class="notice">没有打开的文件</p>)}
+        {files.length ? renderTabs(true) : <p class="notice">没有打开的文件</p>}
       </section>
     </div>
     {drawerOpen && <div class="drawer-backdrop" aria-hidden="true" onClick={() => closeDrawer()} />}
@@ -425,15 +410,19 @@ function Workspace({ authenticated, api, checkSession }) {
         {!files.length && <div class="editor-empty">选择一个文件</div>}
         {files.map((file) => <EditorPane key={file.path} file={file} active={active === file.path} api={api}
           onDirty={reportDirty} onSaving={reportSaving} saveSlot={saveSlot} pane={pane} showEditor={showEditor} />)}
-        {!terminalExpanded && <div class="terminal-notch">
-          <button type="button" class="terminal-expand icon-button ghost" ref={expandTerminal} aria-label="展开终端" title="展开终端"
-            aria-expanded="false" aria-controls="terminal-panel" onClick={() => toggleTerminal(true)}><Terminal aria-hidden="true" /></button>
-        </div>}
+      </div>
+      <div class="terminal-toggle-slot">
+        <button type="button" class="terminal-toggle icon-button" ref={terminalToggle}
+          aria-label={terminalExpanded ? '收起终端' : '展开终端'} title={terminalExpanded ? '收起终端' : '展开终端'}
+          aria-expanded={terminalExpanded} aria-controls="terminal-panel" onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            setTerminalExpanded((open) => !open);
+          }}>
+          <TerminalIcon aria-hidden="true" />
+        </button>
       </div>
       {terminalExpanded && !isNarrow && <Splitter label="编辑区高度" controls="editor-area" value={editorHeight} min={25} max={72} onResize={setEditorHeight} />}
-      {authenticated && <TerminalPane compact={!terminalExpanded} onDisconnect={checkSession} onLeaveInput={focusTerminalToggle} collapseButton={terminalExpanded &&
-        <button type="button" class="terminal-collapse icon-button ghost" ref={collapseTerminal} aria-label="收起终端" title="收起终端"
-          aria-expanded="true" aria-controls="terminal-panel" onClick={() => toggleTerminal(false)}><ChevronDown aria-hidden="true" /></button>} />}
+      {authenticated && <TerminalPane compact={!terminalExpanded} onDisconnect={checkSession} onLeaveInput={focusTerminalToggle} />}
     </main>
   </div>;
 }

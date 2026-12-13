@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { Square } from 'lucide-preact';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -31,11 +30,10 @@ function terminalTheme(host, dark) {
 const arrows = { '←': 'D', '↑': 'A', '↓': 'B', '→': 'C' };
 const keyLabels = { '←': '左方向键', '↑': '上方向键', '↓': '下方向键', '→': '右方向键' };
 
-export function TerminalPane({ compact, collapseButton, onDisconnect, onLeaveInput }) {
+export function TerminalPane({ compact, onDisconnect, onLeaveInput }) {
   const panel = useRef(null);
   const host = useRef(null);
   const term = useRef(null);
-  const endSession = useRef(null);
   const [attempt, setAttempt] = useState(0);
   const ctrlLatch = useRef(false);
   const [ctrl, setCtrl] = useState(false);
@@ -110,8 +108,6 @@ export function TerminalPane({ compact, collapseButton, onDisconnect, onLeaveInp
       return true;
     }
 
-    endSession.current = stop;
-
     function disconnected() {
       if (stop()) onDisconnect();
     }
@@ -179,15 +175,8 @@ export function TerminalPane({ compact, collapseButton, onDisconnect, onLeaveInp
       binary.dispose();
       terminal.dispose();
       term.current = null;
-      endSession.current = null;
     };
   }, [attempt, onDisconnect, onLeaveInput]);
-
-  function end() {
-    if (!window.confirm('结束当前终端？这会关闭 Shell，正在运行的任务可能被中断。')) return;
-    panel.current?.focus({ preventScroll: true });
-    endSession.current?.();
-  }
 
   function restart() {
     panel.current?.focus({ preventScroll: true });
@@ -215,14 +204,11 @@ export function TerminalPane({ compact, collapseButton, onDisconnect, onLeaveInp
         {{ open: '已连接', closed: '终端已断开。', connecting: '正在连接…' }[connection]}
       </span>
       {connection === 'closed' && <button type="button" class="terminal-restart raised" onClick={restart}>新建终端</button>}
-      {!compact && connection === 'open' && <button type="button" class="terminal-end icon-button ghost" aria-label="结束终端"
-        title="结束终端" onClick={end}><Square aria-hidden="true" /></button>}
-      {collapseButton}
     </div>
     <p id="terminal-keyboard-hint" class="visually-hidden">按 Esc 后再按 Tab 可返回终端展开或收起按钮。</p>
     <div class="terminal-host" ref={host} data-compact={compact ? '' : undefined} />
-    <div class="terminal-controls" hidden={compact || connection !== 'open'}>
-      <div class="aux-keys" role="group" aria-label="终端辅助键">
+    <div class="terminal-controls" hidden={compact}>
+      <div class="aux-keys" role="group" aria-label="终端辅助键" hidden={connection !== 'open'}>
         {['Esc', 'Tab', 'Ctrl', '←', '↑', '↓', '→', '|', '/'].map((key) =>
           <button key={key} type="button" class="raised" aria-label={keyLabels[key] || key} aria-pressed={key === 'Ctrl' ? ctrl : undefined}
             onMouseDown={(event) => event.preventDefault()} onClick={() => keyPress(key)}>{key}</button>)}

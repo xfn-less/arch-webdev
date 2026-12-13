@@ -58,6 +58,16 @@ function lineEndings(text) {
   return { separator, mixed: false };
 }
 
+const mac = /Mac|iP(?:ad|hone|od)/.test(navigator.platform);
+const saveShortcut = mac ? '⌘S' : 'Ctrl-S';
+
+export function SaveButton({ disabled, canSave, busy, onClick }) {
+  return <button type="button" class="save-button primary raised" disabled={disabled} aria-disabled={!canSave}
+    aria-busy={busy} aria-label="保存" title={`保存（编辑器内：${saveShortcut}）`} onClick={onClick}>
+    <Save aria-hidden="true" /><kbd aria-hidden="true">{saveShortcut}</kbd>
+  </button>;
+}
+
 export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot, pane, showEditor }) {
   const { path } = file;
   const host = useRef(null);
@@ -166,10 +176,7 @@ export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot, pan
   const canSave = dirty && !conflict && !saving.current;
   return <section class="editor-pane" hidden={!active} aria-label={`文件 ${path}`}>
     {active && saveSlot && createPortal(
-      <button type="button" class="primary raised" aria-disabled={!canSave} aria-busy={saving.current}
-        onClick={() => { if (canSave) { showEditor(); save(); } }}>
-        <Save aria-hidden="true" /> 保存
-      </button>, saveSlot,
+      <SaveButton canSave={canSave} busy={saving.current} onClick={() => { if (canSave) { showEditor(); save(); } }} />, saveSlot,
     )}
     <p class="visually-hidden" role="status">{status.error ? '' : status.text}</p>
     {status.error && <p class="notice error" role="alert">{status.text}</p>}
