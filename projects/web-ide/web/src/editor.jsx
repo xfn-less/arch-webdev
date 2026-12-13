@@ -13,7 +13,7 @@ import { toml } from '@codemirror/legacy-modes/mode/toml';
 import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 import { searchKeymap } from '@codemirror/search';
 import { EditorState } from '@codemirror/state';
-import { EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
+import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { Save } from 'lucide-preact';
 import { fileURL } from './api.js';
@@ -83,7 +83,7 @@ export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot, pan
     const state = EditorState.create({
       doc: file.text,
       extensions: [
-        lineNumbers(), highlightActiveLine(), history(), indentOnInput(), bracketMatching(),
+        lineNumbers(), highlightActiveLine(), highlightActiveLineGutter(), history(), indentOnInput(), bracketMatching(),
         syntaxHighlighting(editorHighlight), languageFor(path, file.text),
         EditorView.contentAttributes.of({ 'aria-label': `编辑 ${path}`, spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off' }),
         keymap.of([{ key: 'Mod-s', run: () => { saveAction.current(); return true; } },
@@ -163,10 +163,12 @@ export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot, pan
     setStatus({ text: '已更新保存基准，编辑区内容未更改。' });
   }
 
+  const canSave = dirty && !conflict && !saving.current;
   return <section class="editor-pane" hidden={!active} aria-label={`文件 ${path}`}>
     {active && saveSlot && createPortal(
-      <button type="button" class="primary raised" disabled={!dirty || conflict || saving.current} onClick={() => { showEditor(); save(); }}>
-        <Save aria-hidden="true" /> {saving.current ? '保存中' : '保存'}
+      <button type="button" class="primary raised" aria-disabled={!canSave} aria-busy={saving.current}
+        onClick={() => { if (canSave) { showEditor(); save(); } }}>
+        <Save aria-hidden="true" /> 保存
       </button>, saveSlot,
     )}
     <p class="visually-hidden" role="status">{status.error ? '' : status.text}</p>

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
-import { X } from 'lucide-preact';
 import '@xterm/xterm/css/xterm.css';
 import { inputFrame, outputBytes, resizeFrame, terminalURL } from './terminal-protocol.js';
 
@@ -28,7 +27,7 @@ function terminalTheme(host, dark) {
 const arrows = { '←': 'D', '↑': 'A', '↓': 'B', '→': 'C' };
 const keyLabels = { '←': '左方向键', '↑': '上方向键', '↓': '下方向键', '→': '右方向键' };
 
-export function TerminalPane({ onClose, onDisconnect, closeControl }) {
+export function TerminalPane({ onDisconnect }) {
   const host = useRef(null);
   const term = useRef(null);
   const ctrlLatch = useRef(false);
@@ -176,9 +175,6 @@ export function TerminalPane({ onClose, onDisconnect, closeControl }) {
           <button key={key} type="button" class="raised" aria-label={keyLabels[key] || key} aria-pressed={key === 'Ctrl' ? ctrl : undefined}
             onMouseDown={(event) => event.preventDefault()} onClick={() => keyPress(key)}>{key}</button>)}
       </div>
-      <button type="button" class="icon-button raised" ref={closeControl} aria-label="关闭终端" title="关闭终端" onClick={onClose}>
-        <X aria-hidden="true" />
-      </button>
     </div>
   </section>;
 }

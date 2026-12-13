@@ -105,14 +105,13 @@ function Workspace({ authenticated, api, checkSession }) {
   const [saving, setSaving] = useState(() => new Set());
   const [pending, setPending] = useState(null);
   const [fileError, setFileError] = useState('');
-  const [mobilePane, setMobilePane] = useState('editor');
+  const [mobilePane, setMobilePane] = useState('terminal');
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [terminal, setTerminal] = useState(false);
+  const [terminal, setTerminal] = useState(true);
+  const [isNarrow, setIsNarrow] = useState(() => matchMedia(narrowWorkspace).matches);
   const [saveSlot, setSaveSlot] = useState(null);
   const loading = useRef(null);
   const tabs = useRef(null);
-  const launcher = useRef(null);
-  const terminalClose = useRef(null);
   const fileToggle = useRef(null);
   const drawerClose = useRef(null);
   const nameCounts = new Map();
@@ -134,10 +133,7 @@ function Workspace({ authenticated, api, checkSession }) {
   }, [dirty.size, saving.size]);
 
   useEffect(() => {
-    if (!authenticated) {
-      setTerminal(false);
-      setDrawerOpen(false);
-    }
+    if (!authenticated) setDrawerOpen(false);
   }, [authenticated]);
   useLayoutEffect(() => {
     if (!drawerOpen) return;
@@ -240,14 +236,27 @@ function Workspace({ authenticated, api, checkSession }) {
     });
   }
 
-  function closeTerminal() {
-    setTerminal(false);
-    setMobilePane('editor');
-    requestAnimationFrame(() => launcher.current?.focus({ preventScroll: true }));
-  }
-
+  useEffect(() => {
+    const media = matchMedia(narrowWorkspace);
+    const update = () => setIsNarrow(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const pane = terminal ? mobilePane : 'editor';
-  const launchLabel = terminal ? '返回终端' : '打开终端';
+  const terminalVisible = terminal && (!isNarrow || pane === 'terminal');
+  const terminalLabel = terminalVisible ? '关闭终端' : terminal ? '返回终端' : '打开终端';
+  const TerminalIcon = terminalVisible ? X : Terminal;
+
+  function toggleTerminal() {
+    if (terminalVisible) {
+      setTerminal(false);
+      setMobilePane('editor');
+    } else {
+      setTerminal(true);
+      setMobilePane('terminal');
+    }
+  }
   return <div class="workspace" hidden={!authenticated} data-mobile-pane={pane}>
     <div class="workbench-strip" inert={drawerOpen}>
       <button type="button" class="pane-switch icon-button raised" ref={fileToggle} aria-label="显示文件" title="显示文件"
@@ -285,14 +294,10 @@ function Workspace({ authenticated, api, checkSession }) {
         {files.map((file) => <EditorPane key={file.path} file={file} active={active === file.path} api={api}
           onDirty={reportDirty} onSaving={reportSaving} saveSlot={saveSlot} pane={pane} showEditor={() => setMobilePane('editor')} />)}
       </div>
-      {authenticated && terminal && <TerminalPane onClose={closeTerminal} onDisconnect={checkSession} closeControl={terminalClose} />}
+      {authenticated && terminal && <TerminalPane onDisconnect={checkSession} />}
     </main>
-    <button type="button" class="terminal-launch icon-button raised" ref={launcher} inert={drawerOpen} data-started={terminal ? '' : undefined}
-      aria-label={launchLabel} title={launchLabel} onClick={() => {
-        setTerminal(true);
-        setMobilePane('terminal');
-        requestAnimationFrame(() => terminalClose.current?.focus({ preventScroll: true }));
-      }}><Terminal aria-hidden="true" /></button>
+    <button type="button" class="terminal-toggle icon-button raised" inert={drawerOpen} data-visible={terminalVisible ? '' : undefined}
+      aria-label={terminalLabel} title={terminalLabel} onClick={toggleTerminal}><TerminalIcon aria-hidden="true" /></button>
   </div>;
 }
 

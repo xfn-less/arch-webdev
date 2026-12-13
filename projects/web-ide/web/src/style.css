@@ -206,6 +206,9 @@ button.raised[aria-pressed="true"]:not(:disabled) {
   --raised-press: #e9d7a8;
   --editor-lip: #fff5d2;
   --editor-shadow: rgb(74 43 14 / .23);
+  --scroll-thumb: #88745a;
+  --terminal-key-size: 2.75rem;
+  --terminal-key-margin: .4rem;
   color: var(--ink);
   background: var(--rail);
   block-size: 100vh;
@@ -238,6 +241,7 @@ button.raised[aria-pressed="true"]:not(:disabled) {
     --raised-press: #312b25;
     --editor-lip: #35312b;
     --editor-shadow: rgb(0 0 0 / .58);
+    --scroll-thumb: #8e7c60;
   }
 }
 .workbench-strip {
@@ -245,30 +249,42 @@ button.raised[aria-pressed="true"]:not(:disabled) {
   display: flex;
   align-items: center;
   min-inline-size: 0;
-  min-block-size: calc(var(--control-size) + .5rem);
+  min-block-size: calc(var(--control-size) + .25rem);
   padding-inline: .3rem;
   gap: .35rem;
   background: var(--rail);
 }
 button.pane-switch { display: none; }
-.save-slot { flex: none; padding-block: .25rem; }
-.save-slot button { min-inline-size: 5.55rem; white-space: nowrap; }
-.save-slot button:disabled {
+.save-slot { flex: none; }
+.save-slot button { min-inline-size: 4.65rem; white-space: nowrap; }
+.save-slot button[aria-disabled="true"]:not([aria-busy="true"]) {
+  color: var(--muted);
+  opacity: .72;
+  cursor: default;
   background: linear-gradient(var(--raised-top), var(--raised-bottom));
   border-color: var(--raised-edge);
   box-shadow: inset 0 1px var(--raised-highlight);
 }
-.file-tabs { position: relative; display: flex; flex: 1; align-self: end; min-inline-size: 0; overflow: auto hidden; }
-.file-tabs:not(:empty) { padding: .375rem .5rem 0; }
-.file-tab {
-  --tab-foot: .5rem;
+.save-slot button[aria-busy="true"] { cursor: progress; }
+.file-tabs {
   position: relative;
   display: flex;
-  flex: 0 0 min(10rem, 100%);
+  flex: 1;
+  align-self: stretch;
+  min-inline-size: 0;
+  overflow: auto hidden;
+  padding-inline: .3rem;
+  scrollbar-width: none;
+}
+.file-tab {
+  --tab-foot: .3rem;
+  position: relative;
+  display: flex;
+  flex: 0 0 min(8.75rem, 100%);
   min-inline-size: 0;
   align-items: center;
-  padding-inline: .2rem;
-  border-radius: .75rem .75rem 0 0;
+  padding-inline: .15rem;
+  border-radius: .4rem .4rem 0 0;
 }
 .file-tab[data-current] {
   background: linear-gradient(var(--editor-lip), var(--paper) 70%);
@@ -286,12 +302,19 @@ button.pane-switch { display: none; }
 }
 .file-tab[data-current]::before { right: 100%; --corner: 0%; }
 .file-tab[data-current]::after { left: 100%; --corner: 100%; }
-.file-tab .tab-name {
+.file-tab .tab-name.ghost {
+  flex: 1;
   justify-content: start;
   min-inline-size: 0;
+  align-self: stretch;
   padding-inline: .5rem .1rem;
+  background: transparent;
+  font-weight: inherit;
+  outline-offset: -2px;
 }
-.file-tab .tab-name[aria-current] { background: transparent; }
+@media (hover: hover) {
+  .file-tab:not([data-current]):hover { background: var(--control-hover); }
+}
 .tab-name > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-close { --control-size: 1.75rem; flex: none; }
 .tab-close .lucide { inline-size: .875rem; block-size: .875rem; }
@@ -312,7 +335,7 @@ button.pane-switch { display: none; }
   flex-direction: column;
   background: var(--rail);
 }
-.explorer-scroll { flex: 1; min-block-size: 0; overflow: auto; padding: .375rem; overscroll-behavior: contain; }
+.explorer-scroll { flex: 1; min-block-size: 0; overflow: auto; padding: 0 .375rem .375rem; overscroll-behavior: contain; }
 .explorer-error {
   position: absolute;
   inset: auto .375rem max(.375rem, env(safe-area-inset-bottom));
@@ -379,12 +402,29 @@ button.file-row[aria-current]:active {
 .editor-host { flex: 1; min-block-size: 0; min-inline-size: 0; }
 .editor-host .cm-editor { block-size: 100%; color: var(--ink); }
 .editor-host .cm-scroller { overflow: auto; font-family: var(--mono); }
+.explorer-scroll, .editor-host .cm-scroller {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+  scrollbar-gutter: stable;
+}
+@supports not (scrollbar-color: auto) {
+  .explorer-scroll, .editor-host .cm-scroller { scrollbar-width: auto; }
+  :is(.explorer-scroll, .editor-host .cm-scroller)::-webkit-scrollbar { width: 8px; height: 8px; }
+  :is(.explorer-scroll, .editor-host .cm-scroller)::-webkit-scrollbar-thumb { background-color: var(--scroll-thumb); border-radius: 8px; }
+  :is(.explorer-scroll, .editor-host .cm-scroller)::-webkit-scrollbar-corner { background: transparent; }
+}
 .editor-host .cm-content { caret-color: currentColor; }
 .editor-host .cm-line::selection, .editor-host .cm-line ::selection { background: var(--selection); }
 .editor-host .cm-gutters { color: var(--muted); background: var(--paper); border: none; }
 .editor-host .cm-activeLine, .editor-host .cm-activeLineGutter { background: var(--control-fill); }
 .editor-host .cm-editor.cm-focused { outline: none; }
-.editor-host .cm-editor:has(.cm-content:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.editor-host .cm-lineNumbers .cm-activeLineGutter { position: relative; }
+.editor-host .cm-focused .cm-lineNumbers .cm-activeLineGutter::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-inline-start: 2px solid var(--focus);
+}
 .editor-host .cm-editor .cm-panels { color: var(--ink); background: var(--rail); border: 0; }
 .editor-host .cm-editor .cm-matchingBracket { color: inherit; background: var(--selection); }
 .editor-host .cm-editor .cm-button { color: inherit; background: var(--control-fill); border: 1px solid transparent; }
@@ -403,21 +443,19 @@ button.file-row[aria-current]:active {
 .conflict button { justify-self: start; text-align: start; }
 .conflict textarea { block-size: 5.5rem; padding: .4rem; font-family: var(--mono); resize: vertical; }
 
-/* Keep the launcher inside the workspace's safe-area and keyboard bounds. */
-button.terminal-launch {
+/* One physical location for opening, returning to and closing the terminal. */
+button.terminal-toggle {
   grid-area: work;
   justify-self: end;
   align-self: end;
   z-index: 2;
-  margin: .65rem;
-  inline-size: 2.75rem;
-  block-size: 2.75rem;
+  margin: var(--terminal-key-margin);
+  inline-size: var(--terminal-key-size);
+  block-size: var(--terminal-key-size);
   border-radius: .8rem;
 }
-button.terminal-launch[data-started] { display: none; }
-button.terminal-launch:active { transform: translateY(1px); }
-.workspace:has(.terminal-launch:not([data-started])) .cm-content { padding-block-end: 3.75rem; }
-.workspace:has(.terminal-launch:not([data-started])) .conflict { padding-block-end: 3.75rem; }
+button.terminal-toggle:active { transform: translateY(1px); }
+.workspace:has(.terminal-toggle:not([data-visible])) :is(.cm-content, .conflict) { padding-block-end: 3.75rem; }
 
 /* A bit of breathing room instead of a rule between editor and terminal. */
 .terminal-panel { flex: 0 0 42%; min-block-size: 8rem; padding-block-start: .45rem; background: var(--rail); }
@@ -426,9 +464,14 @@ button.terminal-launch:active { transform: translateY(1px); }
 .terminal-host > .xterm { block-size: 100%; }
 .terminal-host .xterm .xterm-viewport,
 .terminal-host .xterm .composition-view { color: inherit; background: var(--rail); }
-.terminal-controls { display: flex; flex: none; align-items: center; gap: .25rem; padding: .3rem; }
-.terminal-controls > button { flex: none; margin-inline-start: auto; }
-.aux-keys { display: flex; flex: 1; min-inline-size: 0; overflow-x: auto; gap: .25rem; padding: 2px; }
+.terminal-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-block-size: calc(var(--terminal-key-size) + 2 * var(--terminal-key-margin));
+  padding-inline: .3rem calc(var(--terminal-key-size) + 2 * var(--terminal-key-margin));
+}
+.aux-keys { display: none; flex: 1; min-inline-size: 0; overflow-x: auto; gap: .25rem; padding: 2px; scrollbar-width: none; }
 .aux-keys button { flex: none; font-family: var(--mono); }
 
 @media (pointer: coarse), (max-width: 48rem) {
@@ -439,6 +482,7 @@ button.terminal-launch:active { transform: translateY(1px); }
 @media (max-width: 48rem) {
   .workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'strip' 'work'; }
   button.pane-switch { display: inline-flex; flex: none; }
+  .aux-keys { display: flex; }
   .drawer-backdrop {
     display: block;
     position: fixed;
@@ -465,10 +509,6 @@ button.terminal-launch:active { transform: translateY(1px); }
   .workspace[data-mobile-pane="editor"] .terminal-panel,
   .workspace[data-mobile-pane="terminal"] .editor-area { display: none; }
   .terminal-panel { flex: 1; min-block-size: 0; }
-  button.terminal-launch[data-started] { display: inline-flex; }
-  .workspace[data-mobile-pane="terminal"] .terminal-launch { display: none; }
-  .workspace[data-mobile-pane="editor"] .cm-content,
-  .workspace[data-mobile-pane="editor"] .conflict { padding-block-end: 3.75rem; }
 }
 
 @media (forced-colors: active) {
@@ -477,5 +517,7 @@ button.terminal-launch:active { transform: translateY(1px); }
   .drawer-backdrop { background: CanvasText; opacity: .35; forced-color-adjust: none; }
   button.file-row[aria-current], button[aria-current], button[aria-pressed="true"] { border-color: Highlight; }
   .tab-dirty { background: CanvasText; forced-color-adjust: none; }
-  :where(button, input, textarea):focus-visible, .editor-host .cm-editor:has(.cm-content:focus-visible) { outline-color: Highlight; }
+  .editor-host .cm-focused .cm-lineNumbers .cm-activeLineGutter::before { border-color: Highlight; }
+  .explorer-scroll, .editor-host .cm-scroller { scrollbar-color: auto; }
+  :where(button, input, textarea):focus-visible { outline-color: Highlight; }
 }
