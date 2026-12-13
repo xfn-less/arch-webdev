@@ -1,0 +1,159 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { Terminal } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import { X } from 'lucide-preact';
+import '@xterm/xterm/css/xterm.css';
+import { inputFrame, outputBytes, resizeFrame, terminalURL } from './terminal-protocol.js';
+
+const arrows = { '←': 'D', '↑': 'A', '↓': 'B', '→': 'C' };
+const keyLabels = { '←': '左方向键', '↑': '上方向键', '↓': '下方向键', '→': '右方向键' };
+
+export function TerminalPane({ onClose, onDisconnect, closeControl }) {
+  const host = useRef(null);
+  const term = useRef(null);
+  const ctrlLatch = useRef(false);
+  const [ctrl, setCtrl] = useState(false);
+  const [connection, setConnection] = useState('connecting');
+
+  function setControl(enabled) {
+    ctrlLatch.current = enabled;
+    setCtrl(enabled);
+  }
+
+  useEffect(() => {
+    const { backgroundColor, color } = getComputedStyle(host.current);
+    const terminal = new Terminal({
+      disableStdin: true,
+      fontSize: 16,
+      fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace',
+      scrollback: 1500,
+      theme: { background: backgroundColor, foreground: color, cursor: color, cursorAccent: backgroundColor },
+    });
+    term.current = terminal;
+    const fit = new FitAddon();
+    terminal.loadAddon(fit);
+    terminal.open(host.current);
+    terminal.textarea?.setAttribute('aria-label', '终端输入');
+    let socket;
+    let sizeSent;
+    let frame;
+    let stopped = false;
+
+    function send(bytes) {
+      if (socket?.readyState === WebSocket.OPEN) socket.send(bytes);
+    }
+
+    function updateSize() {
+      const size = { cols: terminal.cols, rows: terminal.rows };
+      const key = `${size.cols}x${size.rows}`;
+      if (socket?.readyState === WebSocket.OPEN && key !== sizeSent) {
+        sizeSent = key;
+        send(resizeFrame(size));
+      }
+    }
+
+    function stop() {
+      if (stopped) return false;
+      stopped = true;
+      socket?.close();
+      terminal.options.disableStdin = true;
+      setControl(false);
+      setConnection('closed');
+      return true;
+    }
+
+    function disconnected() {
+      if (stop()) onDisconnect();
+    }
+
+    function measure() {
+      frame = undefined;
+      if (stopped) return;
+      const { clientWidth, clientHeight } = host.current;
+      if (!clientWidth || !clientHeight) return;
+      fit.fit();
+      if (!socket) {
+        const size = { cols: terminal.cols, rows: terminal.rows };
+        socket = new WebSocket(terminalURL(location.href, size));
+        socket.binaryType = 'arraybuffer';
+        socket.onopen = () => {
+          if (stopped) return;
+          terminal.options.disableStdin = false;
+          setConnection('open');
+          updateSize();
+        };
+        socket.onmessage = ({ data }) => {
+          if (!(data instanceof ArrayBuffer)) return;
+          const output = outputBytes(data);
+          if (output?.length) terminal.write(output);
+        };
+        socket.onclose = disconnected;
+        socket.onerror = disconnected;
+      } else {
+        updateSize();
+      }
+    }
+
+    function scheduleFit() {
+      if (frame === undefined) frame = requestAnimationFrame(measure);
+    }
+
+    const input = terminal.onData((data) => {
+      if (ctrlLatch.current) {
+        setControl(false);
+        if (/^[a-z]$/i.test(data)) data = String.fromCharCode(data.toUpperCase().charCodeAt(0) & 31);
+      }
+      send(inputFrame(data));
+    });
+    const binary = terminal.onBinary((data) => send(inputFrame(Uint8Array.from(data, (char) => char.charCodeAt(0)))));
+    const observer = new ResizeObserver(scheduleFit);
+    observer.observe(host.current);
+    scheduleFit();
+    window.addEventListener('pagehide', stop);
+
+    return () => {
+      window.removeEventListener('pagehide', stop);
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      if (socket) {
+        socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
+        socket.close();
+      }
+      input.dispose();
+      binary.dispose();
+      terminal.dispose();
+      term.current = null;
+    };
+  }, []);
+
+  function keyPress(key) {
+    const terminal = term.current;
+    if (!terminal || connection !== 'open') return;
+    terminal.focus();
+    if (key === 'Ctrl') {
+      setControl(!ctrlLatch.current);
+    } else if (arrows[key]) {
+      const prefix = terminal.modes.applicationCursorKeysMode ? '\x1bO' : '\x1b[';
+      terminal.input(prefix + arrows[key]);
+    } else {
+      terminal.input(key === 'Esc' ? '\x1b' : key === 'Tab' ? '\t' : key);
+    }
+  }
+
+  return <section class="terminal-panel" aria-label="终端">
+    <div class="terminal-host" ref={host} />
+    <div class="terminal-controls">
+      <span class={connection === 'open' ? 'visually-hidden' : 'terminal-status'} role="status">
+        {{ open: '已连接', closed: '连接已断开，关闭后可新建终端。', connecting: '正在连接…' }[connection]}
+      </span>
+      <div class="aux-keys" role="group" aria-label="终端辅助键" hidden={connection !== 'open'}>
+        {['Esc', 'Tab', 'Ctrl', '←', '↑', '↓', '→', '|', '/'].map((key) =>
+          <button key={key} type="button" aria-label={keyLabels[key] || key} aria-pressed={key === 'Ctrl' ? ctrl : undefined}
+            onMouseDown={(event) => event.preventDefault()} onClick={() => keyPress(key)}>{key}</button>)}
+      </div>
+      <button type="button" class="icon-button ghost" ref={closeControl} aria-label="关闭终端" title="关闭终端" onClick={onClose}>
+        <X aria-hidden="true" />
+      </button>
+    </div>
+  </section>;
+}
