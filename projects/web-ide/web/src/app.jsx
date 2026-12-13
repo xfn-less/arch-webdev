@@ -7,6 +7,7 @@ import { Explorer, openBeforeMoving } from './explorer.jsx';
 import { FileName } from './file-name.jsx';
 import { revealHorizontalItem, watchHorizontalEdges } from './horizontal-scroll.js';
 import { mediaKind, MediaPane } from './media.jsx';
+import { readOpenTabs, rememberOpenTabs } from './open-tabs.js';
 import { Splitter } from './splitter.jsx';
 import { TerminalPane } from './terminal.jsx';
 import './style.css';
@@ -121,9 +122,19 @@ function TabRow({ path, name, parent, active, dirty, saving, select, close, inLi
 
 const nativePopover = 'showPopover' in HTMLElement.prototype;
 
+async function readFileDetails(api, path, signal) {
+  const media = mediaKind(path);
+  if (!media) return { ...await api(fileURL('read', path), { signal }), path };
+  await api(fileURL('media', path), { method: 'HEAD', signal });
+  return { media, path };
+}
+
 function Workspace({ authenticated, api, checkSession }) {
   const [files, setFiles] = useState([]);
   const [active, setActive] = useState(null);
+  const [snapshot] = useState(readOpenTabs);
+  const [restored, setRestored] = useState(() => !snapshot.paths.length);
+  const [reveal, setReveal] = useState(null);
   const [dirty, setDirty] = useState(() => new Set());
   const [saving, setSaving] = useState(() => new Set());
   const [pending, setPending] = useState(null);
@@ -139,6 +150,9 @@ function Workspace({ authenticated, api, checkSession }) {
   const [workHeight, setWorkHeight] = useState(0);
   const [fallbackList, setFallbackList] = useState(false);
   const loading = useRef(null);
+  const restoreClosed = useRef(new Set());
+  const restoreRetry = useRef(new Set());
+  const choseFile = useRef(false);
   const moving = useRef(null);
   const tabs = useRef(null);
   const filesList = useRef(null);
@@ -172,6 +186,9 @@ function Workspace({ authenticated, api, checkSession }) {
     if (!authenticated) setDrawerOpen(false);
   }, [authenticated]);
   useLayoutEffect(() => {
+    if (drawerOpen && active) setReveal({ path: active });
+  }, [drawerOpen, active]);
+  useLayoutEffect(() => {
     if (!drawerOpen) return;
     const narrow = matchMedia(narrowWorkspace);
     const onResize = () => {
@@ -187,6 +204,58 @@ function Workspace({ authenticated, api, checkSession }) {
     return () => narrow.removeEventListener('change', onResize);
   }, [drawerOpen]);
   useEffect(() => () => loading.current?.abort(), []);
+
+  useEffect(() => {
+    if (restored || !authenticated) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function restore() {
+      const recovered = [];
+      const retry = new Set();
+      for (const path of snapshot.paths) {
+        if (restoreClosed.current.has(path)) continue;
+        try {
+          recovered.push(await readFileDetails(api, path, signal));
+        } catch (error) {
+          if (signal.aborted || error.status === 401) return;
+          if (!error.status || error.status === 408 || error.status === 429 || error.status >= 500) retry.add(path);
+        }
+        if (signal.aborted) return;
+      }
+      // A pending restore must not replace editors the user has already opened or resurrect a closed one.
+      const available = recovered.filter(({ path }) => !restoreClosed.current.has(path));
+      restoreRetry.current = retry;
+      setFiles((current) => {
+        const byPath = new Map(current.map((file) => [file.path, file]));
+        const paths = new Set([...available.map((file) => file.path), ...byPath.keys()]);
+        for (const file of available) if (!byPath.has(file.path)) byPath.set(file.path, file);
+        return [...paths].map((path) => byPath.get(path));
+      });
+      if (!choseFile.current) {
+        setActive(available.find(({ path }) => path === snapshot.active)?.path ?? available[0]?.path ?? null);
+      }
+      setRestored(true);
+    }
+    restore();
+    return () => controller.abort();
+  }, [api, authenticated, restored, snapshot]);
+
+  useLayoutEffect(() => {
+    if (!authenticated) return;
+    const paths = files.map((file) => file.path);
+    if (restored) {
+      const retry = [...restoreRetry.current].filter((path) => !restoreClosed.current.has(path));
+      rememberOpenTabs([...paths, ...retry], active ?? (!choseFile.current && retry.includes(snapshot.active) ? snapshot.active : null));
+    } else if (choseFile.current) {
+      const unresolved = snapshot.paths.filter((path) => !restoreClosed.current.has(path));
+      rememberOpenTabs([...unresolved, ...paths], active);
+    }
+  }, [authenticated, restored, files, active, snapshot]);
+
+  const finishReveal = useCallback((request) => {
+    setReveal((current) => current === request ? null : current);
+  }, []);
+
   useLayoutEffect(() => {
     const node = workbench.current;
     const measure = () => setWorkHeight(node.clientHeight);
@@ -253,6 +322,7 @@ function Workspace({ authenticated, api, checkSession }) {
     // A file read can finish after the viewport switches to the desktop sidebar.
     if (fileToggle.current?.getAttribute('aria-expanded') !== 'true') return;
     if (cancel) cancelRead();
+    setReveal(null);
     setDrawerOpen(false);
     requestAnimationFrame(() => {
       if (!fileToggle.current?.getClientRects().length) return;
@@ -276,15 +346,17 @@ function Workspace({ authenticated, api, checkSession }) {
     }
   }
 
-  function selectFile(path) {
+  function selectFile(path, fromTab = false) {
     cancelRead();
+    choseFile.current = true;
     setFileError('');
     setActive(path);
     closeDrawer(false);
+    setReveal(fromTab ? { path } : null);
   }
 
   function canMove(path) {
-    return path !== pending && !files.some((file) => file.path === path);
+    return (restored || !snapshot.paths.includes(path)) && path !== pending && !files.some((file) => file.path === path);
   }
 
   async function moveFile(path, directory, signal) {
@@ -313,12 +385,13 @@ function Workspace({ authenticated, api, checkSession }) {
     setFileError('');
     setPending(path);
     try {
-      const media = mediaKind(path);
-      const file = media ? { media } : await api(fileURL('read', path), { signal: controller.signal });
-      if (media) await api(fileURL('media', path), { method: 'HEAD', signal: controller.signal });
+      const file = await readFileDetails(api, path, controller.signal);
       if (controller.signal.aborted) return;
-      setFiles((old) => [...old, { ...file, path }]);
+      choseFile.current = true;
+      restoreRetry.current.delete(path);
+      setFiles((old) => old.some((entry) => entry.path === path) ? old : [...old, file]);
       setActive(path);
+      setReveal(null);
       closeDrawer(false);
     } catch (error) {
       if (!controller.signal.aborted) setFileError(error.message);
@@ -333,8 +406,12 @@ function Workspace({ authenticated, api, checkSession }) {
   function closeFile(path) {
     if (saving.has(path)) return false;
     if (dirty.has(path) && !window.confirm(`关闭 ${path} 并丢弃未保存的修改？`)) return false;
+    if (pending === path) cancelRead();
     const index = files.findIndex((file) => file.path === path);
     const rest = files.filter((file) => file.path !== path);
+    if (!restored) restoreClosed.current.add(path);
+    restoreRetry.current.delete(path);
+    if (reveal?.path === path) setReveal(null);
     setFiles(rest);
     reportDirty(path, false);
     if (active === path) setActive(rest[Math.min(index, rest.length - 1)]?.path ?? null);
@@ -348,7 +425,7 @@ function Workspace({ authenticated, api, checkSession }) {
       return <TabRow key={path} path={path} name={name} parent={nameCounts.get(name) > 1 ? parent : undefined}
         active={active === path} dirty={dirty.has(path)} saving={saving.has(path)} inList={inList}
         select={() => {
-          selectFile(path);
+          selectFile(path, true);
           if (inList) hideFilesList(true);
         }} close={() => {
           if (!closeFile(path)) return;
@@ -414,12 +491,13 @@ function Workspace({ authenticated, api, checkSession }) {
     </div>
     {drawerOpen && <div class="drawer-backdrop" aria-hidden="true" onClick={() => closeDrawer()} />}
     <Explorer api={api} authenticated={authenticated} openFile={openFile} active={active} pending={pending} fileError={fileError}
+      reveal={authenticated && (!isNarrow || drawerOpen) ? reveal : null} finishReveal={finishReveal}
       moveFile={moveFile} canMove={canMove} narrow={isNarrow} drawerOpen={drawerOpen} drawerClose={drawerClose}
       closeDrawer={closeDrawer} onDrawerKey={onDrawerKey} clearFileError={() => setFileError('')} />
     {!isNarrow && <Splitter vertical label="文件栏宽度" controls="file-explorer" value={treeWidth} min={15} max={44} onResize={setTreeWidth} />}
     <main class="workbench" ref={workbench} inert={drawerOpen} data-expanded={terminalExpanded ? '' : undefined}>
       <div class="editor-area" id="editor-area">
-        {!files.length && <div class="editor-empty">选择一个文件</div>}
+        {!files.length && <div class="editor-empty" role="status">{restored ? '选择一个文件' : '正在恢复文件标签…'}</div>}
         {files.map((file) => file.media ? <MediaPane key={file.path} file={file} active={authenticated && active === file.path} />
           : <EditorPane key={file.path} file={file} active={active === file.path} api={api}
             onDirty={reportDirty} onSaving={reportSaving} saveSlot={saveSlot} />)}

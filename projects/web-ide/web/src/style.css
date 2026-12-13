@@ -383,11 +383,11 @@ button.open-files-toggle:has(+ .open-files:popover-open) svg { rotate: 180deg; }
   margin-block: auto;
   block-size: var(--control-size);
   z-index: 1;
-  background: color-mix(in srgb, var(--tab-cover) 97%, transparent);
+  background: var(--tab-cover);
 }
 @media (hover: hover) and (pointer: fine) {
-  :is(.file-tab, .open-file-row):not(:hover):not(:focus-within) .tab-close { opacity: 0; pointer-events: none; }
-  .open-file-row:is(:hover, :focus-within) .tab-label { max-inline-size: calc(100% - 1.25rem); }
+  :is(.file-tab, .open-file-row):not(:hover, :has(:focus-visible)) .tab-close { opacity: 0; pointer-events: none; }
+  :is(.file-tab, .open-file-row) .tab-close:hover { background: var(--tab-cover); color: var(--focus); }
 }
 @media (hover: none) and (pointer: coarse) {
   :is(.file-tab, .open-file-row) .tab-name.ghost { padding-inline-end: 2.75rem; }

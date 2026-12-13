@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { ChevronRight, FileText, FileWarning, Folder, FolderOpen, Upload, X } from 'lucide-preact';
 import { fileURL } from './api.js';
 import { FileName } from './file-name.jsx';
@@ -14,12 +14,29 @@ function dropMode(transfer, movingFile) {
 function Entry({ entry, depth, tree }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const row = useRef(null);
+  const { reveal, finishReveal } = tree;
   const { kind, name, path } = entry;
   const folder = kind === 'dir';
   const unsupported = kind === 'unsupported';
   const Icon = folder ? (open ? FolderOpen : Folder) : unsupported ? FileWarning : FileText;
+  useLayoutEffect(() => {
+    if (!reveal || !path) return;
+    if (folder && reveal.path.startsWith(`${path}/`)) {
+      // Keep manual disclosure state: only a new reveal request opens the branch.
+      setOpen(true);
+    } else if (!folder && path === reveal.path) {
+      const scroll = row.current.closest('.explorer-scroll');
+      const viewport = scroll.getBoundingClientRect();
+      if (!viewport.height) return;
+      const box = row.current.getBoundingClientRect();
+      if (box.top < viewport.top) scroll.scrollTop += box.top - viewport.top;
+      else if (box.bottom > viewport.bottom) scroll.scrollTop += box.bottom - viewport.bottom;
+      finishReveal(reveal);
+    }
+  }, [reveal, path, folder, finishReveal]);
   return <li>
-    <button type="button" class="file-row ghost" style={{ '--depth': Math.min(depth, 8) }}
+    <button type="button" class="file-row ghost" ref={row} style={{ '--depth': Math.min(depth, 8) }}
       disabled={unsupported} title={name} aria-label={`${folder ? '目录' : unsupported ? '不支持' : '文件'} ${name}`}
       aria-expanded={folder ? open : undefined}
       aria-busy={open && loading ? 'true' : undefined}
@@ -31,6 +48,7 @@ function Entry({ entry, depth, tree }) {
       onClick={() => {
         if (!folder) tree.openFile(path);
         else {
+          if (open && reveal?.path.startsWith(`${path}/`)) finishReveal(reveal);
           setLoading(!open);
           setOpen(!open);
         }
@@ -55,9 +73,9 @@ function Directory({ path, depth, tree, onLoading }) {
     const controller = new AbortController();
     onLoading?.(true);
     api(fileURL('list', path), { signal: controller.signal }).then(({ entries }) => {
-      if (!controller.signal.aborted) setListing({ entries });
+      if (!controller.signal.aborted) setListing({ entries, revision });
     }).catch((error) => {
-      if (!controller.signal.aborted) setListing((old) => ({ ...old, error: error.message }));
+      if (!controller.signal.aborted) setListing((old) => ({ ...old, revision, error: error.message }));
     }).finally(() => {
       if (!controller.signal.aborted) onLoading?.(false);
     });
@@ -66,6 +84,14 @@ function Directory({ path, depth, tree, onLoading }) {
 
   const style = { '--depth': Math.min(depth, 8) };
   const entries = listing.entries;
+  const { reveal, finishReveal } = tree;
+  useEffect(() => {
+    if (!reveal || (path && !reveal.path.startsWith(`${path}/`)) || listing.revision !== revision) return;
+    const prefix = path ? `${path}/` : '';
+    const child = prefix + reveal.path.slice(prefix.length).split('/')[0];
+    const kind = child === reveal.path ? 'file' : 'dir';
+    if (listing.error || (entries && !entries.some((entry) => entry.path === child && entry.kind === kind))) finishReveal(reveal);
+  }, [reveal, path, listing, revision, entries, finishReveal]);
   return <>
     {listing.error && <p class="tree-note error" style={style} role="alert">{listing.error}</p>}
     {!path && !listing.error && !entries && <p class="tree-note" style={style} role="status">正在读取目录…</p>}
@@ -80,7 +106,7 @@ export const parentDirectory = (path) => path.slice(0, Math.max(0, path.lastInde
 export const openBeforeMoving = '请先关闭该文件的标签，再移动；未保存的草稿不会被自动关闭。';
 
 export function Explorer({ api, authenticated, openFile, active, pending, fileError, moveFile, canMove,
-  narrow, drawerOpen, drawerClose, closeDrawer, onDrawerKey, clearFileError }) {
+  narrow, drawerOpen, drawerClose, closeDrawer, onDrawerKey, clearFileError, reveal, finishReveal }) {
   const sidebar = useRef(null);
   const input = useRef(null);
   const job = useRef(null);
@@ -269,7 +295,7 @@ export function Explorer({ api, authenticated, openFile, active, pending, fileEr
     </header>
     <p class="visually-hidden" role="status">{pending ? `正在打开 ${pending}…` : ''}</p>
     <div class="explorer-scroll">
-      <Directory path="" depth={0} tree={{ api, authenticated, active, pending, openFile: openFromTree, changes, drop, startMove, narrow }} />
+      <Directory path="" depth={0} tree={{ api, authenticated, active, pending, reveal, finishReveal, openFile: openFromTree, changes, drop, startMove, narrow }} />
       <div class="explorer-root-space" data-drop-dir="" aria-hidden="true" />
     </div>
     {drop ? <p class="explorer-drop notice" aria-hidden="true">

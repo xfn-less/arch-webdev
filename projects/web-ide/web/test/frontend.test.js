@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ApiError, fileURL, request } from '../src/api.js';
+import { readOpenTabs, rememberOpenTabs } from '../src/open-tabs.js';
 import { batchTerminalInput, inputFrame, outputBytes, resizeFrame, terminalURL } from '../src/terminal-protocol.js';
 
 const decode = new TextDecoder();
@@ -52,6 +53,24 @@ test('media HEAD has no response body', async (t) => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { headers: { 'Content-Type': 'audio/flac' } }));
   assert.equal(await request(fileURL('media', 'clip.flac'), { method: 'HEAD' }), undefined);
   assert.equal(fetch.mock.calls[0].arguments[1].method, 'HEAD');
+});
+
+test('tab snapshots store only ordered, unique paths and the active file', () => {
+  let content;
+  const storage = { getItem: () => content, setItem: (_, value) => { content = value; } };
+  rememberOpenTabs(['a.sh', '嵌套/图.png', 'a.sh', '', { path: 'b', draft: 'secret' }], '嵌套/图.png', storage);
+  assert.deepEqual(JSON.parse(content), { paths: ['a.sh', '嵌套/图.png'], active: '嵌套/图.png' });
+  assert.deepEqual(readOpenTabs(storage), { paths: ['a.sh', '嵌套/图.png'], active: '嵌套/图.png' });
+  const many = Array.from({ length: 40 }, (_, i) => `${i}.txt`);
+  rememberOpenTabs(many, many.at(-1), storage);
+  assert.deepEqual(readOpenTabs(storage), { paths: [...many.slice(0, 31), many.at(-1)], active: many.at(-1) });
+});
+
+test('tab restore tolerates invalid or blocked session storage', () => {
+  assert.deepEqual(readOpenTabs({ getItem: () => '{broken' }), { paths: [], active: null });
+  const denied = () => { throw new Error('storage denied'); };
+  assert.deepEqual(readOpenTabs({ getItem: denied }), { paths: [], active: null });
+  assert.doesNotThrow(() => rememberOpenTabs(['a'], 'a', { setItem: denied }));
 });
 
 test('terminal URL derives scheme, host and port from the page', () => {

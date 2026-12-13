@@ -56,7 +56,7 @@ export function TerminalPane({ compact, narrow, connection, attempt, setConnecti
   }, [compact]);
 
   useLayoutEffect(() => {
-    if (compact || connection !== 'open' || !narrow) return;
+    if (compact || !narrow) return;
     return watchHorizontalEdges(keys.current);
   }, [compact, connection, narrow]);
 
@@ -237,18 +237,18 @@ export function TerminalPane({ compact, narrow, connection, attempt, setConnecti
           document.activeElement !== term.current?.textarea && !term.current?.hasSelection()) term.current?.focus();
     }} />
     <div class="terminal-controls" hidden={compact}>
-      <div class="aux-keys" ref={keys} role="group" aria-label="终端辅助键" hidden={connection !== 'open'} onFocusIn={(event) => {
+      <div class="aux-keys" ref={keys} role="group" aria-label="终端辅助键" onFocusIn={(event) => {
         if (event.target.matches(':focus-visible')) revealHorizontalItem(keys.current, event.target, 18);
       }}>
-        {['Esc', 'Tab', 'Ctrl', '←', '↑', '↓', '→', '|', '/'].map((key) =>
+        {connection === 'open' && ['Esc', 'Tab', 'Ctrl', '←', '↑', '↓', '→', '|', '/'].map((key) =>
           <button key={key} type="button" class="raised" aria-label={keyLabels[key] || key} aria-pressed={key === 'Ctrl' ? ctrl : undefined}
             onMouseDown={(event) => event.preventDefault()} onClick={() => keyPress(key)}>{key}</button>)}
-      </div>
-      <div class="terminal-font" role="group" aria-label="终端字号">
-        <button type="button" class="raised icon-button" aria-label="缩小终端字号" title="缩小终端字号" disabled={mobileFont <= minFont}
-          onMouseDown={(event) => event.preventDefault()} onClick={() => setMobileFont((size) => Math.max(minFont, size - 1))}><ZoomOut aria-hidden="true" /></button>
-        <button type="button" class="raised icon-button" aria-label="放大终端字号" title="放大终端字号" disabled={mobileFont >= maxFont}
-          onMouseDown={(event) => event.preventDefault()} onClick={() => setMobileFont((size) => Math.min(maxFont, size + 1))}><ZoomIn aria-hidden="true" /></button>
+        <div class="terminal-font" role="group" aria-label="终端字号">
+          <button type="button" class="raised icon-button" aria-label="缩小终端字号" title="缩小终端字号" disabled={mobileFont <= minFont}
+            onMouseDown={(event) => event.preventDefault()} onClick={() => setMobileFont((size) => Math.max(minFont, size - 1))}><ZoomOut aria-hidden="true" /></button>
+          <button type="button" class="raised icon-button" aria-label="放大终端字号" title="放大终端字号" disabled={mobileFont >= maxFont}
+            onMouseDown={(event) => event.preventDefault()} onClick={() => setMobileFont((size) => Math.min(maxFont, size + 1))}><ZoomIn aria-hidden="true" /></button>
+        </div>
       </div>
     </div>
   </section>;
