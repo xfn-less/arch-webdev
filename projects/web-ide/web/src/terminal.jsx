@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { Square } from 'lucide-preact';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -30,9 +31,12 @@ function terminalTheme(host, dark) {
 const arrows = { '←': 'D', '↑': 'A', '↓': 'B', '→': 'C' };
 const keyLabels = { '←': '左方向键', '↑': '上方向键', '↓': '下方向键', '→': '右方向键' };
 
-export function TerminalPane({ onDisconnect }) {
+export function TerminalPane({ compact, collapseButton, onDisconnect, onLeaveInput }) {
+  const panel = useRef(null);
   const host = useRef(null);
   const term = useRef(null);
+  const endSession = useRef(null);
+  const [attempt, setAttempt] = useState(0);
   const ctrlLatch = useRef(false);
   const [ctrl, setCtrl] = useState(false);
   const [connection, setConnection] = useState('connecting');
@@ -41,6 +45,10 @@ export function TerminalPane({ onDisconnect }) {
     ctrlLatch.current = enabled;
     setCtrl(enabled);
   }
+
+  useEffect(() => {
+    if (compact && ctrlLatch.current) setControl(false);
+  }, [compact]);
 
   useEffect(() => {
     const hostElement = host.current;
@@ -58,12 +66,26 @@ export function TerminalPane({ onDisconnect }) {
     terminal.loadAddon(fit);
     terminal.open(hostElement);
     terminal.textarea?.setAttribute('aria-label', '终端输入');
+    terminal.textarea?.setAttribute('aria-describedby', 'terminal-keyboard-hint');
+    let escapeAt = -Infinity;
+    terminal.attachCustomKeyEventHandler((event) => {
+      if (event.type !== 'keydown') return true;
+      const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing;
+      const leave = plain && event.key === 'Tab' && event.timeStamp - escapeAt < 2000;
+      escapeAt = plain && event.key === 'Escape' ? event.timeStamp : -Infinity;
+      if (!leave) return true;
+      event.preventDefault();
+      if (ctrlLatch.current) setControl(false);
+      onLeaveInput();
+      return false;
+    });
     const updateTheme = () => { terminal.options.theme = terminalTheme(hostElement, scheme.matches); };
     scheme.addEventListener('change', updateTheme);
     let socket;
     let sizeSent;
     let frame;
     let stopped = false;
+    let wasCompact = false;
 
     function send(bytes) {
       if (socket?.readyState === WebSocket.OPEN) socket.send(bytes);
@@ -88,16 +110,23 @@ export function TerminalPane({ onDisconnect }) {
       return true;
     }
 
+    endSession.current = stop;
+
     function disconnected() {
       if (stop()) onDisconnect();
     }
 
     function measure() {
       frame = undefined;
+      if (!hostElement.clientWidth || !hostElement.clientHeight) return;
+      const compact = hostElement.hasAttribute('data-compact');
+      const dimensions = fit.proposeDimensions();
+      if (!dimensions) return;
+      // Compact mode is still the same interactive PTY, not a transcript preview.
+      terminal.resize(dimensions.cols, compact ? 2 : dimensions.rows);
+      if (compact && !wasCompact) terminal.scrollToBottom();
+      wasCompact = compact;
       if (stopped) return;
-      const { clientWidth, clientHeight } = host.current;
-      if (!clientWidth || !clientHeight) return;
-      fit.fit();
       if (!socket) {
         const size = { cols: terminal.cols, rows: terminal.rows };
         socket = new WebSocket(terminalURL(location.href, size));
@@ -133,7 +162,7 @@ export function TerminalPane({ onDisconnect }) {
     });
     const binary = terminal.onBinary((data) => send(inputFrame(Uint8Array.from(data, (char) => char.charCodeAt(0)))));
     const observer = new ResizeObserver(scheduleFit);
-    observer.observe(host.current);
+    observer.observe(hostElement);
     scheduleFit();
     window.addEventListener('pagehide', stop);
 
@@ -150,8 +179,21 @@ export function TerminalPane({ onDisconnect }) {
       binary.dispose();
       terminal.dispose();
       term.current = null;
+      endSession.current = null;
     };
-  }, []);
+  }, [attempt, onDisconnect, onLeaveInput]);
+
+  function end() {
+    if (!window.confirm('结束当前终端？这会关闭 Shell，正在运行的任务可能被中断。')) return;
+    panel.current?.focus({ preventScroll: true });
+    endSession.current?.();
+  }
+
+  function restart() {
+    panel.current?.focus({ preventScroll: true });
+    setConnection('connecting');
+    setAttempt((value) => value + 1);
+  }
 
   function keyPress(key) {
     const terminal = term.current;
@@ -167,13 +209,20 @@ export function TerminalPane({ onDisconnect }) {
     }
   }
 
-  return <section class="terminal-panel" aria-label="终端">
-    <div class="terminal-host" ref={host} />
-    <div class="terminal-controls">
+  return <section id="terminal-panel" class="terminal-panel" ref={panel} tabIndex={-1} aria-label="终端" data-compact={compact ? '' : undefined}>
+    <div class="terminal-header">
       <span class={connection === 'open' ? 'visually-hidden' : 'terminal-status'} role="status">
-        {{ open: '已连接', closed: '连接已断开，关闭后可新建终端。', connecting: '正在连接…' }[connection]}
+        {{ open: '已连接', closed: '终端已断开。', connecting: '正在连接…' }[connection]}
       </span>
-      <div class="aux-keys" role="group" aria-label="终端辅助键" hidden={connection !== 'open'}>
+      {connection === 'closed' && <button type="button" class="terminal-restart raised" onClick={restart}>新建终端</button>}
+      {!compact && connection === 'open' && <button type="button" class="terminal-end icon-button ghost" aria-label="结束终端"
+        title="结束终端" onClick={end}><Square aria-hidden="true" /></button>}
+      {collapseButton}
+    </div>
+    <p id="terminal-keyboard-hint" class="visually-hidden">按 Esc 后再按 Tab 可返回终端展开或收起按钮。</p>
+    <div class="terminal-host" ref={host} data-compact={compact ? '' : undefined} />
+    <div class="terminal-controls" hidden={compact || connection !== 'open'}>
+      <div class="aux-keys" role="group" aria-label="终端辅助键">
         {['Esc', 'Tab', 'Ctrl', '←', '↑', '↓', '→', '|', '/'].map((key) =>
           <button key={key} type="button" class="raised" aria-label={keyLabels[key] || key} aria-pressed={key === 'Ctrl' ? ctrl : undefined}
             onMouseDown={(event) => event.preventDefault()} onClick={() => keyPress(key)}>{key}</button>)}

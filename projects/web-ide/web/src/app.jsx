@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { Eye, EyeOff, Files, FolderOpen, Save, SquareCode, Terminal, X } from 'lucide-preact';
+import { ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, Files, FolderOpen, Save, SquareCode, Terminal, X } from 'lucide-preact';
 import { fileURL, request } from './api.js';
 import { EditorPane } from './editor.jsx';
 import { Explorer } from './explorer.jsx';
@@ -92,7 +92,7 @@ function updateSet(setter, path, present) {
 function revealActiveTab(strip) {
   const tab = strip?.querySelector('[data-current]');
   if (!tab) return null;
-  const gap = 16; // Keep the selected label clear of the overflow fades, where possible.
+  const gap = 16; // Keep the selected tab clear of the overflow fades.
   const left = tab.offsetLeft - strip.scrollLeft;
   const right = left + tab.offsetWidth;
   if (left < gap) strip.scrollLeft += left - gap;
@@ -121,9 +121,8 @@ function Workspace({ authenticated, api, checkSession }) {
   const [saving, setSaving] = useState(() => new Set());
   const [pending, setPending] = useState(null);
   const [fileError, setFileError] = useState('');
-  const [mobilePane, setMobilePane] = useState('terminal');
+  const [terminalExpanded, setTerminalExpanded] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [terminal, setTerminal] = useState(true);
   const [isNarrow, setIsNarrow] = useState(() => matchMedia(narrowWorkspace).matches);
   const [saveSlot, setSaveSlot] = useState(null);
   const [treeWidth, setTreeWidth] = useState(21);
@@ -135,6 +134,9 @@ function Workspace({ authenticated, api, checkSession }) {
   const listToggle = useRef(null);
   const fileToggle = useRef(null);
   const drawerClose = useRef(null);
+  const editorArea = useRef(null);
+  const expandTerminal = useRef(null);
+  const collapseTerminal = useRef(null);
   const nameCounts = new Map();
   for (const { path } of files) {
     const name = path.split('/').at(-1);
@@ -142,6 +144,9 @@ function Workspace({ authenticated, api, checkSession }) {
   }
   const reportDirty = useCallback((path, changed) => updateSet(setDirty, path, changed), []);
   const reportSaving = useCallback((path, changed) => updateSet(setSaving, path, changed), []);
+  const focusTerminalToggle = useCallback(() => {
+    (expandTerminal.current || collapseTerminal.current)?.focus({ preventScroll: true });
+  }, []);
 
   useEffect(() => {
     if (!dirty.size && !saving.size) return;
@@ -176,8 +181,16 @@ function Workspace({ authenticated, api, checkSession }) {
     const strip = tabs.current;
     const frame = strip.parentElement;
     function update() {
-      frame.toggleAttribute('data-more-left', strip.scrollLeft > 1);
-      frame.toggleAttribute('data-more-right', strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 1);
+      // Compare content to the full strip, not the narrower strip with arrow gutters.
+      frame.toggleAttribute('data-overflow', frame.clientWidth > 0 && strip.scrollWidth > frame.clientWidth + 1);
+      const left = strip.scrollLeft > 1;
+      const right = strip.clientWidth > 0 && strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 1;
+      const focused = document.activeElement;
+      if ((!left && focused?.matches('.tabs-back')) || (!right && focused?.matches('.tabs-forward'))) {
+        strip.focus({ preventScroll: true });
+      }
+      frame.toggleAttribute('data-more-left', left);
+      frame.toggleAttribute('data-more-right', right);
     }
     function wheel(event) {
       if (event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) > 0 || !event.deltaY) return;
@@ -269,7 +282,7 @@ function Workspace({ authenticated, api, checkSession }) {
     cancelRead();
     setFileError('');
     setActive(path);
-    setMobilePane('editor');
+    showEditor();
     closeDrawer(false);
   }
 
@@ -289,7 +302,7 @@ function Workspace({ authenticated, api, checkSession }) {
       if (controller.signal.aborted) return;
       setFiles((old) => [...old, { ...file, path }]);
       setActive(path);
-      setMobilePane('editor');
+      showEditor();
       closeDrawer(false);
     } catch (error) {
       if (!controller.signal.aborted) setFileError(error.message);
@@ -336,11 +349,12 @@ function Workspace({ authenticated, api, checkSession }) {
     const media = matchMedia(narrowWorkspace);
     const update = () => {
       const focused = document.activeElement;
+      if (media.matches && editorArea.current?.contains(focused)) setTerminalExpanded(false);
       if (!media.matches && (focused === listToggle.current || filesList.current?.contains(focused))) {
         requestAnimationFrame(() => {
           (revealActiveTab(tabs.current) || tabs.current)?.focus({ preventScroll: true });
         });
-      } else if (media.matches && tabs.current?.contains(focused)) {
+      } else if (media.matches && tabs.current?.parentElement.contains(focused)) {
         requestAnimationFrame(() => listToggle.current?.focus({ preventScroll: true }));
       }
       setIsNarrow(media.matches);
@@ -349,21 +363,24 @@ function Workspace({ authenticated, api, checkSession }) {
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
-  const pane = terminal ? mobilePane : 'editor';
-  const terminalVisible = terminal && (!isNarrow || pane === 'terminal');
-  const terminalLabel = terminalVisible ? '关闭终端' : terminal ? '返回终端' : '打开终端';
-  const TerminalIcon = terminalVisible ? X : Terminal;
+  const pane = isNarrow && terminalExpanded ? 'terminal' : 'editor';
 
-  function toggleTerminal() {
-    if (terminalVisible) {
-      setTerminal(false);
-      setMobilePane('editor');
-    } else {
-      setTerminal(true);
-      setMobilePane('terminal');
-    }
+  function showEditor() {
+    if (isNarrow) setTerminalExpanded(false);
   }
-  return <div class="workspace" hidden={!authenticated} data-mobile-pane={pane}
+
+  function toggleTerminal(expanded) {
+    setTerminalExpanded(expanded);
+    const target = expanded ? collapseTerminal : expandTerminal;
+    requestAnimationFrame(() => target.current?.focus({ preventScroll: true }));
+  }
+
+  function scrollTabs(direction) {
+    const strip = tabs.current;
+    strip.scrollLeft += direction * Math.max(140, strip.clientWidth * .75);
+  }
+
+  return <div class="workspace" hidden={!authenticated}
     style={{ '--tree-width': `${treeWidth}%`, '--editor-height': `${editorHeight}%` }}>
     <div class="workbench-strip" inert={drawerOpen}>
       <button type="button" class="pane-switch icon-button raised" ref={fileToggle} aria-label="显示文件" title="显示文件"
@@ -372,7 +389,11 @@ function Workspace({ authenticated, api, checkSession }) {
           setDrawerOpen(true);
         }}><FolderOpen aria-hidden="true" /></button>
       <div class="tab-strip">
-        <div class="file-tabs" ref={tabs} tabIndex={-1} role="group" aria-label="打开的文件">{!isNarrow && renderTabs(false)}</div>
+        <div id="file-tabs" class="file-tabs" ref={tabs} tabIndex={-1} role="group" aria-label="打开的文件">{!isNarrow && renderTabs(false)}</div>
+        <button type="button" class="tabs-edge tabs-back icon-button" aria-label="向左滚动标签" aria-controls="file-tabs"
+          onClick={() => scrollTabs(-1)}><ChevronLeft aria-hidden="true" /></button>
+        <button type="button" class="tabs-edge tabs-forward icon-button" aria-label="向右滚动标签" aria-controls="file-tabs"
+          onClick={() => scrollTabs(1)}><ChevronRight aria-hidden="true" /></button>
       </div>
       <div class="mobile-file-name" title={active ?? undefined}>{active?.split('/').at(-1)}</div>
       <div class="save-slot" ref={setSaveSlot}>
@@ -399,17 +420,21 @@ function Workspace({ authenticated, api, checkSession }) {
       <Explorer api={api} authenticated={authenticated} openFile={openFile} active={active} pending={pending} fileError={fileError} />
     </aside>
     {!isNarrow && <Splitter vertical label="文件栏宽度" controls="file-explorer" value={treeWidth} min={15} max={44} onResize={setTreeWidth} />}
-    <main class="workbench" inert={drawerOpen} data-split={terminal && !isNarrow ? '' : undefined}>
-      <div class="editor-area" id="editor-area">
+    <main class="workbench" inert={drawerOpen} data-expanded={terminalExpanded ? '' : undefined}>
+      <div class="editor-area" id="editor-area" ref={editorArea} hidden={pane === 'terminal'}>
         {!files.length && <div class="editor-empty">选择一个文件</div>}
         {files.map((file) => <EditorPane key={file.path} file={file} active={active === file.path} api={api}
-          onDirty={reportDirty} onSaving={reportSaving} saveSlot={saveSlot} pane={pane} showEditor={() => setMobilePane('editor')} />)}
+          onDirty={reportDirty} onSaving={reportSaving} saveSlot={saveSlot} pane={pane} showEditor={showEditor} />)}
+        {!terminalExpanded && <div class="terminal-notch">
+          <button type="button" class="terminal-expand icon-button ghost" ref={expandTerminal} aria-label="展开终端" title="展开终端"
+            aria-expanded="false" aria-controls="terminal-panel" onClick={() => toggleTerminal(true)}><Terminal aria-hidden="true" /></button>
+        </div>}
       </div>
-      {terminal && !isNarrow && <Splitter label="编辑区高度" controls="editor-area" value={editorHeight} min={25} max={72} onResize={setEditorHeight} />}
-      {authenticated && terminal && <TerminalPane onDisconnect={checkSession} />}
+      {terminalExpanded && !isNarrow && <Splitter label="编辑区高度" controls="editor-area" value={editorHeight} min={25} max={72} onResize={setEditorHeight} />}
+      {authenticated && <TerminalPane compact={!terminalExpanded} onDisconnect={checkSession} onLeaveInput={focusTerminalToggle} collapseButton={terminalExpanded &&
+        <button type="button" class="terminal-collapse icon-button ghost" ref={collapseTerminal} aria-label="收起终端" title="收起终端"
+          aria-expanded="true" aria-controls="terminal-panel" onClick={() => toggleTerminal(false)}><ChevronDown aria-hidden="true" /></button>} />}
     </main>
-    <button type="button" class="terminal-toggle icon-button raised" inert={drawerOpen} data-visible={terminalVisible ? '' : undefined}
-      aria-label={terminalLabel} title={terminalLabel} onClick={toggleTerminal}><TerminalIcon aria-hidden="true" /></button>
   </div>;
 }
 

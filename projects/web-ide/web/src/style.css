@@ -209,10 +209,10 @@ button.raised[aria-pressed="true"]:not(:disabled) {
   --scroll-thumb: #756047;
   --scroll-hover: #60503d;
   --scroll-active: #4d4032;
+  --scroll-vertical: 14px;
+  --scroll-horizontal: 6px;
   --strip-height: calc(var(--control-size) + .65rem);
   --split-size: .45rem;
-  --terminal-key-size: 2.75rem;
-  --terminal-key-margin: .4rem;
   color: var(--ink);
   background: var(--rail);
   block-size: 100vh;
@@ -256,7 +256,7 @@ button.raised[aria-pressed="true"]:not(:disabled) {
   display: flex;
   align-items: center;
   min-inline-size: 0;
-  padding: .4rem .3rem 0;
+  padding-inline: .3rem;
   gap: .35rem;
   background: var(--rail);
 }
@@ -272,23 +272,40 @@ button.pane-switch, button.open-files-toggle, .mobile-file-name, .open-files { d
   box-shadow: inset 0 1px var(--raised-highlight);
 }
 .save-slot button[aria-busy="true"] { cursor: progress; }
-.tab-strip { position: relative; flex: 1; align-self: stretch; min-inline-size: 0; }
+.tab-strip { --tab-top: .4rem; --tab-arrow: 2rem; position: relative; flex: 1; align-self: stretch; min-inline-size: 0; }
+.tab-strip[data-overflow] .file-tabs { margin-inline: var(--tab-arrow); }
 .tab-strip[data-more-left]::before, .tab-strip[data-more-right]::after {
   content: '';
   position: absolute;
-  inset-block: 0;
-  inline-size: 1rem;
+  inset-block: var(--tab-top) 0;
+  inline-size: .75rem;
   z-index: 1;
   pointer-events: none;
   background: linear-gradient(var(--tab-fade-dir), var(--rail), transparent);
 }
-.tab-strip[data-more-left]::before { left: 0; --tab-fade-dir: to right; }
-.tab-strip[data-more-right]::after { right: 0; --tab-fade-dir: to left; }
+.tab-strip[data-more-left]::before { left: var(--tab-arrow); --tab-fade-dir: to right; }
+.tab-strip[data-more-right]::after { right: var(--tab-arrow); --tab-fade-dir: to left; }
+.tab-strip button.tabs-edge {
+  display: none;
+  position: absolute;
+  inset-block: var(--tab-top) 0;
+  z-index: 1;
+  inline-size: var(--tab-arrow);
+  min-inline-size: 0;
+  min-block-size: 0;
+  background: transparent;
+  outline-offset: -2px;
+}
+.tab-strip .tabs-back { left: 0; }
+.tab-strip .tabs-forward { right: 0; }
+.tab-strip[data-more-left] .tabs-back, .tab-strip[data-more-right] .tabs-forward { display: inline-flex; }
+.tab-strip button.tabs-edge:hover { background: var(--control-hover); }
 .file-tabs {
   position: relative;
   display: flex;
   block-size: 100%;
   overflow: auto hidden;
+  padding-block-start: var(--tab-top);
   padding-inline: .3rem;
   scroll-padding-inline: 1rem;
   scrollbar-width: none;
@@ -358,7 +375,7 @@ button.pane-switch, button.open-files-toggle, .mobile-file-name, .open-files { d
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: .4rem .65rem 0;
+  padding-inline: .65rem;
 }
 .explorer-header h2 { font-size: .8rem; font-weight: 650; color: var(--muted); }
 .explorer-scroll { flex: 1; min-block-size: 0; overflow: auto; padding: 0 .375rem .375rem; overscroll-behavior: contain; }
@@ -423,7 +440,7 @@ button.file-row[aria-current]:active {
 .workbench { grid-area: work; }
 .workbench, .editor-area, .editor-pane, .terminal-panel { display: flex; flex-direction: column; min-block-size: 0; min-inline-size: 0; }
 .editor-area, .editor-pane { flex: 1; }
-.workbench[data-split] .editor-area { flex: 0 0 min(var(--editor-height), calc(100% - min(8rem, 25%) - var(--split-size))); }
+.workbench[data-expanded] .editor-area { flex: 0 0 min(var(--editor-height), calc(100% - min(8rem, 25%) - var(--split-size))); }
 .editor-area {
   position: relative;
   z-index: 1;
@@ -434,17 +451,20 @@ button.file-row[aria-current]:active {
 .editor-host { flex: 1; min-block-size: 0; min-inline-size: 0; }
 .editor-host .cm-editor { block-size: 100%; color: var(--ink); }
 .editor-host .cm-scroller { overflow: auto; font-family: var(--mono); }
+/* Use the terminal's solid thumb colors on transparent native tracks, including touch. */
 :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error) {
+  scrollbar-width: auto;
   scrollbar-color: var(--scroll-thumb) transparent;
 }
 :is(.explorer-scroll, .editor-host .cm-scroller) { scrollbar-gutter: stable; }
-/* Match xterm's square 14px slider in Blink/WebKit; Gecko keeps its native geometry. */
+/* Match xterm's vertical geometry in Blink/WebKit; Gecko keeps platform dimensions. */
 @supports selector(::-webkit-scrollbar) {
   :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error) { scrollbar-color: auto; }
-  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error)::-webkit-scrollbar { width: 14px; height: 6px; }
-  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error)::-webkit-scrollbar-thumb { background: var(--scroll-thumb); }
+  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error)::-webkit-scrollbar { width: var(--scroll-vertical); height: var(--scroll-horizontal); }
+  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error)::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 0; }
   :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error)::-webkit-scrollbar-thumb:hover { background: var(--scroll-hover); }
   :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error)::-webkit-scrollbar-thumb:active { background: var(--scroll-active); }
+  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error)::-webkit-scrollbar-track,
   :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error)::-webkit-scrollbar-corner { background: transparent; }
 }
 .editor-host .cm-content { caret-color: currentColor; }
@@ -477,34 +497,41 @@ button.file-row[aria-current]:active {
 .conflict button { justify-self: start; text-align: start; }
 .conflict textarea { block-size: 5.5rem; padding: .4rem; font-family: var(--mono); resize: vertical; }
 
-/* One physical location for opening, returning to and closing the terminal. */
-button.terminal-toggle {
-  grid-area: work;
-  justify-self: end;
-  align-self: end;
-  z-index: 2;
-  margin: var(--terminal-key-margin);
-  inline-size: var(--terminal-key-size);
-  block-size: var(--terminal-key-size);
-  border-radius: .8rem;
+/* Terminal-colored notch with reverse corners; leave the editor scrollbar clear. */
+.terminal-notch {
+  --joint: .5rem;
+  position: absolute;
+  inset: auto calc(var(--scroll-vertical) + .5rem) 0 auto;
+  z-index: 3;
+  background: var(--rail);
+  border-radius: var(--joint) var(--joint) 0 0;
 }
-button.terminal-toggle:active { transform: translateY(1px); }
-.workspace:has(.terminal-toggle:not([data-visible])) :is(.cm-content, .conflict) { padding-block-end: 3.75rem; }
+.terminal-notch::before, .terminal-notch::after {
+  content: '';
+  position: absolute;
+  inset-block-end: 0;
+  inline-size: var(--joint);
+  block-size: var(--joint);
+  pointer-events: none;
+  background: radial-gradient(circle at var(--corner) 0, transparent calc(var(--joint) - .5px), var(--rail) var(--joint));
+}
+.terminal-notch::before { right: 100%; --corner: 0%; }
+.terminal-notch::after { left: 100%; --corner: 100%; }
+button.terminal-expand { inline-size: calc(var(--control-size) + .45rem); border-radius: inherit; outline-offset: -2px; }
+.workbench:not([data-expanded]) :is(.cm-content, .conflict) { padding-block-end: calc(var(--control-size) + .4rem); }
 
 .terminal-panel { flex: 1; background: var(--rail); }
-.terminal-status { flex: 1; min-inline-size: 0; padding-inline: .25rem; color: var(--muted); font-size: .8rem; }
+.terminal-panel[data-compact] { flex: none; }
+.terminal-header { display: flex; flex: none; justify-content: end; align-items: center; gap: .3rem; }
+.terminal-status { flex: 1; min-inline-size: 0; padding-inline: .3rem; color: var(--muted); font-size: .8rem; }
+button.terminal-collapse, button.terminal-end, button.terminal-restart { outline-offset: -2px; }
 .terminal-host { flex: 1; min-block-size: 0; overflow: hidden; background: var(--rail); }
+.terminal-host[data-compact] { flex: 0 0 44px; }
 .terminal-host > .xterm { block-size: 100%; }
 .terminal-host .xterm .xterm-viewport,
 .terminal-host .xterm .composition-view { color: inherit; background: var(--rail); }
-.terminal-controls {
-  display: flex;
-  flex: none;
-  align-items: center;
-  min-block-size: calc(var(--terminal-key-size) + 2 * var(--terminal-key-margin));
-  padding-inline: .3rem calc(var(--terminal-key-size) + 2 * var(--terminal-key-margin));
-}
-.aux-keys { display: none; flex: 1; min-inline-size: 0; overflow-x: auto; gap: .25rem; padding: 2px; scrollbar-width: none; }
+.terminal-controls { display: none; flex: none; padding: .2rem .3rem; }
+.aux-keys { display: flex; min-inline-size: 0; overflow-x: auto; gap: .25rem; padding: 2px; scrollbar-width: none; }
 .aux-keys button { flex: none; font-family: var(--mono); }
 
 @media (pointer: coarse), (max-width: 48rem) {
@@ -540,7 +567,7 @@ button.terminal-toggle:active { transform: translateY(1px); }
   .open-file-row[data-current] { background: var(--selected); border-radius: var(--control-radius); }
   .open-file-row .tab-name { flex: 1; min-inline-size: 0; justify-content: start; text-align: start; font-family: var(--mono); outline-offset: -2px; }
   .open-file-row .tab-close { --control-size: 2.75rem; }
-  .aux-keys { display: flex; }
+  .terminal-controls { display: block; }
   .drawer-backdrop {
     display: block;
     position: fixed;
@@ -563,9 +590,7 @@ button.terminal-toggle:active { transform: translateY(1px); }
     @keyframes drawer-in { from { transform: translateX(-100%); } }
   }
   button.drawer-close { display: inline-flex; flex: none; }
-  .explorer:not([data-open]),
-  .workspace[data-mobile-pane="editor"] .terminal-panel,
-  .workspace[data-mobile-pane="terminal"] .editor-area { display: none; }
+  .explorer:not([data-open]) { display: none; }
 }
 
 @media (forced-colors: active) {
@@ -582,7 +607,7 @@ button.terminal-toggle:active { transform: translateY(1px); }
   }
   .terminal-host .xterm .xterm-scrollable-element > .scrollbar > .slider { background: ButtonText !important; }
   .open-files { border-color: ButtonText; }
-  .tab-strip[data-more-left]::before, .tab-strip[data-more-right]::after { background: linear-gradient(var(--tab-fade-dir), CanvasText, transparent); forced-color-adjust: none; }
+  .tab-strip button.tabs-edge, button.terminal-expand, button.terminal-collapse, button.terminal-end { border-color: ButtonText; }
   .splitter:focus-visible { outline-color: Highlight; }
   :where(button, input, textarea):focus-visible { outline-color: Highlight; }
 }
