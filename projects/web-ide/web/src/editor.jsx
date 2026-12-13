@@ -11,11 +11,17 @@ import { nginx } from '@codemirror/legacy-modes/mode/nginx';
 import { shell } from '@codemirror/legacy-modes/mode/shell';
 import { toml } from '@codemirror/legacy-modes/mode/toml';
 import { yaml } from '@codemirror/legacy-modes/mode/yaml';
-import { searchKeymap } from '@codemirror/search';
+import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { EditorState } from '@codemirror/state';
 import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
-import { Save } from 'lucide-preact';
+import { Save, Search } from 'lucide-preact';
+
+const searchPhrases = EditorState.phrases.of({
+  Find: '查找', Replace: '替换为', next: '下一个', previous: '上一个', all: '全选',
+  'match case': '区分大小写', regexp: '正则', 'by word': '整词',
+  replace: '替换', 'replace all': '全部替换', close: '关闭查找',
+});
 
 const editorHighlight = HighlightStyle.define([
   { tag: [tags.comment, tags.meta], color: 'var(--muted)' },
@@ -90,6 +96,7 @@ export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot }) {
       extensions: [
         lineNumbers(), highlightActiveLine(), highlightActiveLineGutter(), history(), indentOnInput(), bracketMatching(),
         syntaxHighlighting(editorHighlight), languageFor(path, file.text),
+        search({ top: true }), searchPhrases,
         EditorView.contentAttributes.of({ 'aria-label': `编辑 ${path}`, spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off' }),
         keymap.of([{ key: 'Mod-s', run: () => { saveAction.current(); return true; } },
           ...searchKeymap, ...defaultKeymap, ...historyKeymap]),
@@ -140,11 +147,22 @@ export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot }) {
   }
   saveAction.current = save;
 
+  function find() {
+    const editor = view.current;
+    if (!editor) return;
+    openSearchPanel(editor);
+    // Keep focus inside the tap gesture on touch browsers.
+    editor.dom.querySelector('.cm-search [main-field]')?.focus();
+  }
+
   const canSave = dirty && !conflict && !saving.current;
   return <section class="editor-pane" hidden={!active} aria-label={`文件 ${path}`}>
-    {active && saveSlot && createPortal(
-      <SaveButton canSave={canSave} busy={saving.current} onClick={save} />, saveSlot,
-    )}
+    {active && saveSlot && createPortal(<>
+      <button type="button" class="editor-find icon-button ghost" aria-label="在当前文件中查找" title="在当前文件中查找" onClick={find}>
+        <Search aria-hidden="true" />
+      </button>
+      <SaveButton canSave={canSave} busy={saving.current} onClick={save} />
+    </>, saveSlot)}
     <p class="visually-hidden" role="status">{status.error ? '' : status.text}</p>
     {status.error && <p class="notice error" role="alert">{status.text}</p>}
     <div class="editor-host" ref={host} />

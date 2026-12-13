@@ -293,6 +293,8 @@ button.open-files-toggle { touch-action: manipulation; }
 }
 button.open-files-toggle[aria-expanded="true"] svg { rotate: 180deg; }
 button.open-files-toggle:has(+ .open-files:popover-open) svg { rotate: 180deg; }
+.save-slot { display: flex; align-items: center; gap: .25rem; }
+.save-slot button.editor-find { display: none; }
 .save-button { white-space: nowrap; }
 .save-button kbd { font: inherit; font-size: .8rem; }
 .save-slot button[aria-disabled="true"]:not([aria-busy="true"]) {
@@ -536,7 +538,7 @@ button.file-row[aria-current]:active {
 .media-pane :is(img, video) { max-block-size: 100%; object-fit: contain; }
 .media-error { text-align: center; overflow-wrap: anywhere; }
 .editor-empty { flex: 1; display: grid; place-content: center; padding: 1rem; color: var(--muted); }
-.editor-host { flex: 1; min-block-size: 0; min-inline-size: 0; }
+.editor-host { flex: 1; min-block-size: 0; min-inline-size: 0; container: editor / inline-size; }
 .editor-host .cm-editor { block-size: 100%; color: var(--ink); }
 .editor-host .cm-scroller { overflow: auto; font-family: var(--mono); }
 /* Use the terminal's solid thumb colors on transparent native tracks, including touch. */
@@ -571,6 +573,79 @@ button.file-row[aria-current]:active {
 .editor-host .cm-editor .cm-matchingBracket { color: inherit; background: var(--selection); }
 .editor-host .cm-editor .cm-button { color: inherit; background: var(--control-fill); border: 1px solid transparent; }
 .editor-host .cm-editor .cm-textfield { color: inherit; background: var(--paper); border-color: var(--field-edge); }
+/* Skin CodeMirror's own panel; the query, shortcuts and replace actions stay native to it. */
+.editor-host .cm-panels-top:has(> .cm-search) {
+  flex: none;
+  max-block-size: calc(100% - 1.25em);
+  min-block-size: 0;
+  overflow: auto;
+}
+.editor-host .cm-panel.cm-search {
+  --find-target: 1.875rem;
+  --find-input-font: .875rem;
+  display: grid;
+  grid-template-columns: minmax(0, 19rem) repeat(6, max-content) 1fr var(--find-target);
+  grid-template-areas: 'find next prev select case regex word . close' 'replace once every every . . . . .';
+  gap: .25rem;
+  padding: .35rem .45rem;
+}
+.editor-host .cm-search > br { display: none; }
+.editor-host .cm-panel.cm-search > :is(button, label, input) { margin: 0; min-block-size: var(--find-target); }
+.editor-host .cm-panel.cm-search > button[name="close"] {
+  grid-area: close;
+  position: static;
+  justify-self: end;
+  min-inline-size: var(--find-target);
+  background: transparent;
+  font-size: 1.15rem;
+}
+.editor-host .cm-panel.cm-search > .cm-button {
+  min-inline-size: var(--find-target);
+  padding-inline: .35rem;
+  font-size: .8rem;
+  border-radius: var(--control-radius);
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .editor-host .cm-search > button:hover { color: var(--focus); background: var(--control-hover); }
+}
+.editor-host .cm-search > button:active { background: var(--control-press); }
+.editor-host .cm-panel.cm-search > .cm-textfield {
+  font-size: var(--find-input-font);
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: .25rem .5rem;
+  border-radius: var(--control-radius);
+}
+.editor-host .cm-search > .cm-textfield::placeholder { color: var(--muted); opacity: 1; }
+.editor-host .cm-search > label {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  min-inline-size: var(--find-target);
+  padding-inline: .25rem;
+  font-size: .8rem;
+  border-radius: var(--control-radius);
+}
+.editor-host .cm-search > label:has(:checked) { background: var(--selected); }
+.editor-host .cm-search > label > input { margin: 0; accent-color: var(--focus); }
+.editor-host .cm-search > [name="search"] { grid-area: find; }
+.editor-host .cm-search > [name="next"] { grid-area: next; }
+.editor-host .cm-search > [name="prev"] { grid-area: prev; }
+.editor-host .cm-search > [name="select"] { grid-area: select; }
+.editor-host .cm-search > label:has([name="case"]) { grid-area: case; }
+.editor-host .cm-search > label:has([name="re"]) { grid-area: regex; }
+.editor-host .cm-search > label:has([name="word"]) { grid-area: word; }
+.editor-host .cm-search > input[name="replace"] { grid-area: replace; }
+.editor-host .cm-search > button[name="replace"] { grid-area: once; }
+.editor-host .cm-search > [name="replaceAll"] { grid-area: every; }
+@container editor (width < 38rem) {
+  .editor-host .cm-panel.cm-search {
+    grid-template-columns: minmax(2.75rem, 1fr) repeat(3, max-content);
+    grid-template-areas: 'find next prev close' 'select case regex word' 'replace once every every';
+  }
+  .editor-host .cm-search > [name="select"] { justify-self: start; }
+}
 .editor-host .cm-editor .cm-searchMatch { color: inherit; background: var(--search-match); }
 .editor-host .cm-editor .cm-searchMatch-selected { outline: 1px solid currentColor; }
 .editor-area:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -647,6 +722,11 @@ button.terminal-toggle:is(:hover, :active) { background: var(--rail); color: var
 
 @media (pointer: coarse), (max-width: 48rem) {
   :root { --control-size: 2.75rem; touch-action: manipulation; }
+  .save-slot button.editor-find { display: inline-flex; }
+  .editor-host .cm-panel.cm-search { --find-target: 2.75rem; --find-input-font: max(16px, 1rem); }
+  .workbench[data-expanded] .editor-area:has(.cm-search:focus-within) {
+    flex-basis: min(100%, max(var(--editor-height), 11rem));
+  }
   /* WebKit may auto-zoom small editable targets. The terminal's rendered glyphs are independent. */
   :is(.password-row input, .editor-host .cm-editor, .editor-host .cm-textfield,
     .terminal-host .xterm .xterm-helper-textarea) { font-size: max(16px, 1rem); }
