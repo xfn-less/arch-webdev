@@ -68,7 +68,7 @@ export function SaveButton({ disabled, canSave, busy, onClick }) {
   </button>;
 }
 
-export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot, pane, showEditor }) {
+export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot }) {
   const { path } = file;
   const host = useRef(null);
   const view = useRef(null);
@@ -115,7 +115,7 @@ export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot, pan
 
   useEffect(() => {
     if (active) view.current?.requestMeasure();
-  }, [active, pane]);
+  }, [active]);
 
   async function save() {
     const doc = view.current?.state.doc;
@@ -176,7 +176,7 @@ export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot, pan
   const canSave = dirty && !conflict && !saving.current;
   return <section class="editor-pane" hidden={!active} aria-label={`文件 ${path}`}>
     {active && saveSlot && createPortal(
-      <SaveButton canSave={canSave} busy={saving.current} onClick={() => { if (canSave) { showEditor(); save(); } }} />, saveSlot,
+      <SaveButton canSave={canSave} busy={saving.current} onClick={save} />, saveSlot,
     )}
     <p class="visually-hidden" role="status">{status.error ? '' : status.text}</p>
     {status.error && <p class="notice error" role="alert">{status.text}</p>}

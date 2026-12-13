@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { ChevronRight, FileText, FileWarning, Folder, FolderOpen } from 'lucide-preact';
 import { fileURL } from './api.js';
+import { FileName } from './file-name.jsx';
 
 function Entry({ entry, depth, active, pending, openFile, directory }) {
   const [open, setOpen] = useState(false);
@@ -10,13 +11,14 @@ function Entry({ entry, depth, active, pending, openFile, directory }) {
   const Icon = folder ? (open ? FolderOpen : Folder) : unsupported ? FileWarning : FileText;
   return <li>
     <button type="button" class="file-row ghost" style={{ '--depth': Math.min(depth, 8) }}
-      disabled={unsupported} title={name} aria-expanded={folder ? open : undefined}
+      disabled={unsupported} title={name} aria-label={`${folder ? '目录' : unsupported ? '不支持' : '文件'} ${name}`}
+      aria-expanded={folder ? open : undefined}
       aria-current={!folder && active === path ? 'true' : undefined}
       data-pending={!folder && pending === path ? '' : undefined}
       onClick={() => folder ? setOpen(!open) : openFile(path)}>
       <ChevronRight class="tree-caret" data-leaf={!folder ? '' : undefined} aria-hidden="true" />
       <Icon aria-hidden="true" />
-      <span class="visually-hidden">{folder ? '目录' : unsupported ? '不支持' : '文件'} </span><span class="file-name">{name}</span>
+      <FileName name={name} />
     </button>
     {folder && open && <Directory {...directory} path={path} depth={depth + 1} active={active} pending={pending} openFile={openFile} />}
   </li>;

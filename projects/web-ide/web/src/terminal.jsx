@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
+import { revealHorizontalItem, watchHorizontalEdges } from './horizontal-scroll.js';
 import { inputFrame, outputBytes, resizeFrame, terminalURL } from './terminal-protocol.js';
 
 // Gruvbox: https://github.com/morhetz/gruvbox/blob/master/colors/gruvbox.vim
@@ -33,6 +34,7 @@ const keyLabels = { '←': '左方向键', '↑': '上方向键', '↓': '下方
 export function TerminalPane({ compact, onDisconnect, onLeaveInput }) {
   const panel = useRef(null);
   const host = useRef(null);
+  const keys = useRef(null);
   const term = useRef(null);
   const [attempt, setAttempt] = useState(0);
   const ctrlLatch = useRef(false);
@@ -47,6 +49,11 @@ export function TerminalPane({ compact, onDisconnect, onLeaveInput }) {
   useEffect(() => {
     if (compact && ctrlLatch.current) setControl(false);
   }, [compact]);
+
+  useLayoutEffect(() => {
+    if (compact || connection !== 'open') return;
+    return watchHorizontalEdges(keys.current);
+  }, [compact, connection]);
 
   useEffect(() => {
     const hostElement = host.current;
@@ -208,7 +215,9 @@ export function TerminalPane({ compact, onDisconnect, onLeaveInput }) {
     <p id="terminal-keyboard-hint" class="visually-hidden">按 Esc 后再按 Tab 可返回终端展开或收起按钮。</p>
     <div class="terminal-host" ref={host} data-compact={compact ? '' : undefined} />
     <div class="terminal-controls" hidden={compact}>
-      <div class="aux-keys" role="group" aria-label="终端辅助键" hidden={connection !== 'open'}>
+      <div class="aux-keys" ref={keys} role="group" aria-label="终端辅助键" hidden={connection !== 'open'} onFocusIn={(event) => {
+        if (event.target.matches(':focus-visible')) revealHorizontalItem(keys.current, event.target, 18);
+      }}>
         {['Esc', 'Tab', 'Ctrl', '←', '↑', '↓', '→', '|', '/'].map((key) =>
           <button key={key} type="button" class="raised" aria-label={keyLabels[key] || key} aria-pressed={key === 'Ctrl' ? ctrl : undefined}
             onMouseDown={(event) => event.preventDefault()} onClick={() => keyPress(key)}>{key}</button>)}
