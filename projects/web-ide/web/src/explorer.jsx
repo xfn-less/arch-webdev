@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { ChevronRight, FileText, FileWarning, Folder, FolderOpen, Upload, X } from 'lucide-preact';
+import { ChevronRight, Eye, EyeOff, FileText, FileWarning, Folder, FolderOpen, Upload, X } from 'lucide-preact';
 import { fileURL } from './api.js';
 import { FileName } from './file-name.jsx';
 
@@ -83,21 +83,24 @@ function Directory({ path, depth, tree, onLoading }) {
   }, [api, authenticated, path, revision, onLoading]);
 
   const style = { '--depth': Math.min(depth, 8) };
+  const { showHidden } = tree;
   const entries = listing.entries;
+  const visibleEntries = showHidden ? entries : entries?.filter(({ name }) => !name.startsWith('.'));
   const { reveal, finishReveal } = tree;
   useEffect(() => {
     if (!reveal || (path && !reveal.path.startsWith(`${path}/`)) || listing.revision !== revision) return;
     const prefix = path ? `${path}/` : '';
     const child = prefix + reveal.path.slice(prefix.length).split('/')[0];
     const kind = child === reveal.path ? 'file' : 'dir';
-    if (listing.error || (entries && !entries.some((entry) => entry.path === child && entry.kind === kind))) finishReveal(reveal);
-  }, [reveal, path, listing, revision, entries, finishReveal]);
+    if (listing.error || (!showHidden && child.slice(prefix.length).startsWith('.')) ||
+        (entries && !entries.some((entry) => entry.path === child && entry.kind === kind))) finishReveal(reveal);
+  }, [reveal, path, listing, revision, entries, showHidden, finishReveal]);
   return <>
     {listing.error && <p class="tree-note error" style={style} role="alert">{listing.error}</p>}
     {!path && !listing.error && !entries && <p class="tree-note" style={style} role="status">正在读取目录…</p>}
-    {entries?.length === 0 && <p class="tree-note" style={style}>空目录</p>}
-    {entries?.length > 0 && <ul class="file-list">
-      {entries.map((entry, index) => <Entry key={entry.path || index} entry={entry} depth={depth} tree={tree} />)}
+    {visibleEntries?.length === 0 && <p class="tree-note" style={style}>{entries.length ? '没有可见文件' : '空目录'}</p>}
+    {visibleEntries?.length > 0 && <ul class="file-list">
+      {visibleEntries.map((entry) => <Entry key={entry.name} entry={entry} depth={depth} tree={tree} />)}
     </ul>}
   </>;
 }
@@ -105,13 +108,14 @@ function Directory({ path, depth, tree, onLoading }) {
 export const parentDirectory = (path) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 export const openBeforeMoving = '请先关闭该文件的标签，再移动；未保存的草稿不会被自动关闭。';
 
-export function Explorer({ api, authenticated, openFile, active, pending, fileError, moveFile, canMove,
-  narrow, drawerOpen, drawerClose, closeDrawer, onDrawerKey, clearFileError, reveal, finishReveal }) {
+export function Explorer({ api, authenticated, openFile, active, pending, moveFile, canMove,
+  narrow, drawerOpen, drawerClose, closeDrawer, onDrawerKey, reveal, finishReveal }) {
   const sidebar = useRef(null);
   const input = useRef(null);
   const job = useRef(null);
   const movingFile = useRef(null);
   const [busy, setBusy] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
   const [drop, setDrop] = useState(null);
   const [message, setMessage] = useState(null);
   const [changes, setChanges] = useState(() => new Map());
@@ -165,7 +169,6 @@ export function Explorer({ api, authenticated, openFile, active, pending, fileEr
     const controller = new AbortController();
     job.current = controller;
     setBusy(true);
-    clearFileError();
     setMessage(null);
     try {
       await task(controller.signal);
@@ -211,10 +214,7 @@ export function Explorer({ api, authenticated, openFile, active, pending, fileEr
   function startMove(event, path) {
     if (job.current || !canMove(path)) {
       event.preventDefault();
-      if (!job.current) {
-        clearFileError();
-        setMessage({ error: openBeforeMoving });
-      }
+      if (!job.current) setMessage({ error: openBeforeMoving });
       return;
     }
     movingFile.current = path;
@@ -280,13 +280,17 @@ export function Explorer({ api, authenticated, openFile, active, pending, fileEr
       if (!event.currentTarget.contains(event.relatedTarget)) setDrop(null);
     }} onDrop={onDrop}>
     <header class="explorer-header" data-drop-dir="" data-root-drop={drop?.directory === '' ? '' : undefined}>
-      <h2>文件</h2>
+      <h2>文件树</h2>
       <div class="explorer-actions">
         <input type="file" ref={input} hidden multiple onChange={(event) => {
           const files = Array.from(event.currentTarget.files);
           event.currentTarget.value = '';
           upload(files, '');
         }} />
+        <button type="button" class="icon-button ghost hidden-toggle" aria-label="显示隐藏文件" aria-pressed={showHidden}
+          title="显示隐藏文件" onClick={() => setShowHidden((show) => !show)}>
+          {showHidden ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}
+        </button>
         <button type="button" class="icon-button ghost" aria-disabled={busy} aria-label="上传文件到根目录" title="上传文件到根目录"
           onClick={() => { if (!job.current) input.current.click(); }}><Upload aria-hidden="true" /></button>
         {drawerOpen && <button type="button" class="drawer-close raised icon-button" ref={drawerClose} aria-label="关闭文件侧栏"
@@ -295,14 +299,14 @@ export function Explorer({ api, authenticated, openFile, active, pending, fileEr
     </header>
     <p class="visually-hidden" role="status">{pending ? `正在打开 ${pending}…` : ''}</p>
     <div class="explorer-scroll">
-      <Directory path="" depth={0} tree={{ api, authenticated, active, pending, reveal, finishReveal, openFile: openFromTree, changes, drop, startMove, narrow }} />
+      <Directory path="" depth={0} tree={{ api, authenticated, active, pending, reveal, finishReveal, openFile: openFromTree, changes, drop, startMove, narrow, showHidden }} />
       <div class="explorer-root-space" data-drop-dir="" aria-hidden="true" />
     </div>
-    {drop ? <p class="explorer-drop notice" aria-hidden="true">
-      {drop.directory === undefined ? '拖到目录行或「文件」标题' : <>
+    {drop && <p class="explorer-drop notice" aria-hidden="true">
+      {drop.directory === undefined ? '拖到目录行或「文件树」标题' : <>
         {drop.mode === 'upload' ? '松开上传到' : '松开移动到'} <FileName name={drop.directory || '/'} />
       </>}
-    </p> : fileError && <p class="explorer-error notice error" role="alert">{fileError}</p>}
+    </p>}
     {message && <div class="explorer-transfer notice">
       {message.text && <p role="status">{message.text}</p>}
       {message.error && <p class="error" role="alert">{message.error}</p>}

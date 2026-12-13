@@ -171,7 +171,7 @@ button.raised[aria-pressed="true"]:not(:disabled) {
 .login label { font-size: .9rem; font-weight: 600; }
 .login .primary { margin-block-start: .25rem; }
 .password-row { display: flex; gap: .5rem; }
-.password-row input, .conflict textarea {
+.password-row input {
   min-inline-size: 0;
   color: inherit;
   background: var(--well);
@@ -415,20 +415,12 @@ button.open-files-toggle:has(+ .open-files:popover-open) svg { rotate: 180deg; }
 .explorer-actions { display: flex; gap: .25rem; }
 .explorer-actions > button { touch-action: manipulation; }
 .explorer-actions > button[aria-disabled="true"] { cursor: progress; opacity: .65; }
+button.hidden-toggle[aria-pressed="false"] { color: var(--muted); }
+button.hidden-toggle[aria-pressed="true"] { color: var(--focus); background: var(--selected); }
 .explorer-transfer { flex: none; max-block-size: 32%; overflow: auto; background: var(--paper); }
 .explorer-scroll { display: flex; flex-direction: column; flex: 1; min-block-size: 0; overflow: auto; padding: 0 .375rem .375rem; overscroll-behavior: contain; }
 .explorer-root-space { flex: 1; min-block-size: .5rem; }
 .explorer-header[data-root-drop] { outline: 1px dashed var(--focus); outline-offset: -2px; }
-.explorer-error {
-  position: absolute;
-  inset: auto .375rem max(.375rem, env(safe-area-inset-bottom));
-  z-index: 1;
-  max-block-size: 35%;
-  overflow: auto;
-  background: var(--paper);
-  border-radius: var(--control-radius);
-  box-shadow: var(--raised-key-shadow);
-}
 .explorer-drop {
   position: absolute;
   inset: auto .5rem max(.5rem, env(safe-area-inset-bottom));
@@ -542,26 +534,26 @@ button.file-row[aria-current]:active {
 .media-pane { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: auto; padding: .5rem; }
 .media-pane :is(img, video, audio) { display: block; min-inline-size: 0; max-inline-size: 100%; }
 .media-pane :is(img, video) { max-block-size: 100%; object-fit: contain; }
-.media-error { text-align: center; }
+.media-error { text-align: center; overflow-wrap: anywhere; }
 .editor-empty { flex: 1; display: grid; place-content: center; padding: 1rem; color: var(--muted); }
 .editor-host { flex: 1; min-block-size: 0; min-inline-size: 0; }
 .editor-host .cm-editor { block-size: 100%; color: var(--ink); }
 .editor-host .cm-scroller { overflow: auto; font-family: var(--mono); }
 /* Use the terminal's solid thumb colors on transparent native tracks, including touch. */
-:is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error) {
+:is(.explorer-scroll, .editor-host .cm-scroller, .open-files) {
   scrollbar-width: auto;
   scrollbar-color: var(--scroll-thumb) transparent;
 }
 :is(.explorer-scroll, .editor-host .cm-scroller) { scrollbar-gutter: stable; }
 /* Match xterm's vertical geometry in Blink/WebKit; Gecko keeps platform dimensions. */
 @supports selector(::-webkit-scrollbar) {
-  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error) { scrollbar-color: auto; }
-  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error)::-webkit-scrollbar { width: var(--scroll-vertical); height: var(--scroll-horizontal); }
-  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error)::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 0; }
-  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error)::-webkit-scrollbar-thumb:hover { background: var(--scroll-hover); }
-  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error)::-webkit-scrollbar-thumb:active { background: var(--scroll-active); }
-  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error)::-webkit-scrollbar-track,
-  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error)::-webkit-scrollbar-corner { background: transparent; }
+  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files) { scrollbar-color: auto; }
+  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files)::-webkit-scrollbar { width: var(--scroll-vertical); height: var(--scroll-horizontal); }
+  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files)::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 0; }
+  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files)::-webkit-scrollbar-thumb:hover { background: var(--scroll-hover); }
+  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files)::-webkit-scrollbar-thumb:active { background: var(--scroll-active); }
+  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files)::-webkit-scrollbar-track,
+  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files)::-webkit-scrollbar-corner { background: transparent; }
 }
 .editor-host .cm-content { caret-color: currentColor; }
 .editor-host .cm-line::selection, .editor-host .cm-line ::selection { background: var(--selection); }
@@ -581,17 +573,7 @@ button.file-row[aria-current]:active {
 .editor-host .cm-editor .cm-textfield { color: inherit; background: var(--paper); border-color: var(--field-edge); }
 .editor-host .cm-editor .cm-searchMatch { color: inherit; background: var(--search-match); }
 .editor-host .cm-editor .cm-searchMatch-selected { outline: 1px solid currentColor; }
-.conflict {
-  display: grid;
-  gap: .5rem;
-  padding: .65rem .75rem;
-  max-block-size: 55%;
-  overflow: auto;
-  background: var(--rail);
-}
-.conflict [role="alert"] { color: var(--danger); }
-.conflict button { justify-self: start; text-align: start; }
-.conflict textarea { block-size: 5.5rem; padding: .4rem; font-family: var(--mono); resize: vertical; }
+.editor-area:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
 /* One notch at the same seam in both layouts, up or down. */
 .workbench {
@@ -667,7 +649,7 @@ button.terminal-toggle:is(:hover, :active) { background: var(--rail); color: var
   :root { --control-size: 2.75rem; touch-action: manipulation; }
   /* WebKit may auto-zoom small editable targets. The terminal's rendered glyphs are independent. */
   :is(.password-row input, .editor-host .cm-editor, .editor-host .cm-textfield,
-    .conflict textarea, .terminal-host .xterm .xterm-helper-textarea) { font-size: max(16px, 1rem); }
+    .terminal-host .xterm .xterm-helper-textarea) { font-size: max(16px, 1rem); }
   .terminal-host .xterm .xterm-helper-textarea { min-inline-size: 1em; min-block-size: 1.15em; }
 }
 
@@ -759,14 +741,18 @@ button.terminal-toggle:is(:hover, :active) { background: var(--rail); color: var
   .explorer:not([data-open]) { display: none; }
 }
 
+.workspace[data-terminal-only] { grid-template: minmax(0, 1fr) / minmax(0, 1fr); grid-template-areas: 'work'; }
+.workspace[data-terminal-only] > :is(.workbench-strip, .explorer, .splitter) { display: none; }
+
 @media (forced-colors: active) {
-  [data-material="raised"], button.primary, button.raised:not(:disabled), .password-row input, .conflict textarea { border-color: ButtonText; }
+  [data-material="raised"], button.primary, button.raised:not(:disabled), .password-row input { border-color: ButtonText; }
+  button.hidden-toggle[aria-pressed="true"] { border-color: Highlight; }
   .file-tab .tab-name[aria-current] { border-color: Highlight; }
   .drawer-backdrop { background: CanvasText; opacity: .35; forced-color-adjust: none; }
   button.file-row[aria-current], button[aria-current], button[aria-pressed="true"] { border-color: Highlight; }
   .tab-dirty { background: CanvasText; forced-color-adjust: none; }
   .editor-host .cm-focused .cm-lineNumbers .cm-activeLineGutter::before { border-color: Highlight; }
-  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files, .conflict, .explorer-error) {
+  :is(.explorer-scroll, .editor-host .cm-scroller, .open-files) {
     --scroll-thumb: ButtonText;
     --scroll-hover: Highlight;
     --scroll-active: Highlight;

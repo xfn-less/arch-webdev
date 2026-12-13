@@ -79,6 +79,7 @@ export function TerminalPane({ compact, narrow, connection, attempt, setConnecti
     terminal.open(hostElement);
     terminal.textarea?.setAttribute('aria-label', '终端输入');
     terminal.textarea?.setAttribute('aria-describedby', 'terminal-keyboard-hint');
+    terminal.textarea?.setAttribute('aria-keyshortcuts', 'Control+` Control+Shift+`');
     let escapeAt = -Infinity;
     let unidentifiedKey = false;
     const textarea = terminal.textarea;
@@ -142,7 +143,11 @@ export function TerminalPane({ compact, narrow, connection, attempt, setConnecti
     }
 
     function disconnected() {
-      if (stop()) onDisconnect();
+      const hadFocus = hostElement.parentElement.contains(document.activeElement);
+      if (stop()) {
+        if (hadFocus) onLeaveInput();
+        onDisconnect();
+      }
     }
 
     function fitCompactHeight() {
@@ -247,7 +252,7 @@ export function TerminalPane({ compact, narrow, connection, attempt, setConnecti
 
   return <section id="terminal-panel" class="terminal-panel" aria-label="终端" data-compact={compact ? '' : undefined}>
     <p class="visually-hidden" role="status">{{ open: '已连接', closed: '终端已断开。', connecting: '正在连接…' }[connection]}</p>
-    <p id="terminal-keyboard-hint" class="visually-hidden">按 Esc 后再按 Tab 可返回终端按钮。</p>
+    <p id="terminal-keyboard-hint" class="visually-hidden">Ctrl 加反引号切换编辑器和终端，Ctrl 加 Shift 加反引号切换铺满。按 Esc 后再按 Tab 可返回终端按钮。</p>
     <div class="terminal-host" ref={host} data-compact={compact ? '' : undefined} onClick={(event) => {
       // Focus in the tap gesture itself, not in a timer after WebKit has lost user activation.
       if ((narrow || matchMedia('(pointer: coarse)').matches) && connection === 'open' && event.target.closest('.xterm-screen') &&

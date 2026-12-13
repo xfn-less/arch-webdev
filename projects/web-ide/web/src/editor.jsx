@@ -16,7 +16,6 @@ import { EditorState } from '@codemirror/state';
 import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { Save } from 'lucide-preact';
-import { fileURL } from './api.js';
 
 const editorHighlight = HighlightStyle.define([
   { tag: [tags.comment, tags.meta], color: 'var(--muted)' },
@@ -74,14 +73,10 @@ export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot }) {
   const view = useRef(null);
   const baseline = useRef(null);
   const saveAction = useRef(null);
-  const reading = useRef(null);
   const saving = useRef(false);
   const [dirty, setDirty] = useState(false);
   const [status, setStatus] = useState({});
   const [conflict, setConflict] = useState(false);
-  const [latest, setLatest] = useState(null);
-  const [loadingLatest, setLoadingLatest] = useState(false);
-  const [latestError, setLatestError] = useState('');
 
   function reportDirty(doc) {
     const changed = !doc.eq(baseline.current.doc);
@@ -107,7 +102,6 @@ export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot }) {
     const editor = new EditorView({ parent: host.current, state });
     view.current = editor;
     return () => {
-      reading.current?.abort();
       editor.destroy();
       view.current = null;
     };
@@ -135,7 +129,7 @@ export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot }) {
     } catch (error) {
       if (error.status === 409) {
         setConflict(true);
-        setStatus({});
+        setStatus({ text: '无法保存：磁盘上的文件已变化。请先复制你的修改，再关闭并重新打开此文件。', error: true });
       } else {
         setStatus({ text: error.message, error: true });
       }
@@ -146,33 +140,6 @@ export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot }) {
   }
   saveAction.current = save;
 
-  async function readLatest() {
-    if (reading.current) return;
-    const controller = new AbortController();
-    reading.current = controller;
-    setLatest(null);
-    setLatestError('');
-    setLoadingLatest(true);
-    try {
-      const file = await api(fileURL('read', path), { signal: controller.signal });
-      if (!controller.signal.aborted) setLatest(file);
-    } catch (error) {
-      if (!controller.signal.aborted) setLatestError(error.message);
-    } finally {
-      reading.current = null;
-      if (!controller.signal.aborted) setLoadingLatest(false);
-    }
-  }
-
-  function useLatestRevision() {
-    const state = view.current.state;
-    baseline.current = { doc: state.toText(latest.text), revision: latest.revision, ...lineEndings(latest.text) };
-    reportDirty(state.doc);
-    setLatest(null);
-    setConflict(false);
-    setStatus({ text: '已更新保存基准，编辑区内容未更改。' });
-  }
-
   const canSave = dirty && !conflict && !saving.current;
   return <section class="editor-pane" hidden={!active} aria-label={`文件 ${path}`}>
     {active && saveSlot && createPortal(
@@ -181,15 +148,5 @@ export function EditorPane({ file, active, api, onDirty, onSaving, saveSlot }) {
     <p class="visually-hidden" role="status">{status.error ? '' : status.text}</p>
     {status.error && <p class="notice error" role="alert">{status.text}</p>}
     <div class="editor-host" ref={host} />
-    {conflict && <section class="conflict" aria-label="保存冲突">
-      <p role="alert">磁盘上的文件已变化，草稿仍在上方。请查看磁盘版本，再手动合并。</p>
-      <button type="button" class="raised" onClick={readLatest} disabled={loadingLatest}>{loadingLatest ? '正在读取…' : latest ? '刷新磁盘版本' : '查看磁盘版本'}</button>
-      {latestError && <p class="error" role="alert">{latestError}</p>}
-      {latest && <>
-        <textarea aria-label="磁盘上的文件（只读）" readOnly value={latest.text} />
-        <button type="button" class="raised" onClick={useLatestRevision}>用此版本作为下次保存的基准</button>
-        <p>这不会替换草稿。下次保存会写入编辑区内容；若磁盘再次变化，保存仍会被拒绝。</p>
-      </>}
-    </section>}
   </section>;
 }

@@ -140,8 +140,8 @@ function Workspace({ authenticated, api, checkSession }) {
   const [dirty, setDirty] = useState(() => new Set());
   const [saving, setSaving] = useState(() => new Set());
   const [pending, setPending] = useState(null);
-  const [fileError, setFileError] = useState('');
   const [terminalExpanded, setTerminalExpanded] = useState(true);
+  const [terminalOnly, setTerminalOnly] = useState(false);
   const [connection, setConnection] = useState('connecting');
   const [attempt, setAttempt] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -155,6 +155,7 @@ function Workspace({ authenticated, api, checkSession }) {
   const restoreClosed = useRef(new Set());
   const restoreRetry = useRef(new Set());
   const choseFile = useRef(false);
+  const lastRestorable = useRef(snapshot.active);
   const moving = useRef(null);
   const tabs = useRef(null);
   const filesList = useRef(null);
@@ -162,7 +163,9 @@ function Workspace({ authenticated, api, checkSession }) {
   const fileToggle = useRef(null);
   const drawerClose = useRef(null);
   const workbench = useRef(null);
+  const editorArea = useRef(null);
   const terminalToggle = useRef(null);
+  const focusAfterLayout = useRef(null);
   const nameCounts = new Map();
   for (const { path } of files) {
     const name = path.split('/').at(-1);
@@ -171,8 +174,29 @@ function Workspace({ authenticated, api, checkSession }) {
   const reportDirty = useCallback((path, changed) => updateSet(setDirty, path, changed), []);
   const reportSaving = useCallback((path, changed) => updateSet(setSaving, path, changed), []);
   const focusTerminalToggle = useCallback(() => {
-    terminalToggle.current?.focus({ preventScroll: true });
+    if (!terminalToggle.current?.getClientRects().length) {
+      focusAfterLayout.current = 'toggle';
+      setTerminalOnly(false);
+    } else terminalToggle.current.focus({ preventScroll: true });
   }, []);
+
+  useLayoutEffect(() => {
+    if (!authenticated || connection === 'closed') {
+      if (!authenticated) focusAfterLayout.current = null;
+      if (terminalOnly) {
+        if (authenticated && workbench.current.contains(document.activeElement)) focusAfterLayout.current = 'toggle';
+        setTerminalOnly(false);
+        return;
+      }
+    }
+    const target = focusAfterLayout.current;
+    focusAfterLayout.current = null;
+    if (target === 'toggle') focusTerminalToggle();
+    if (target === 'editor') {
+      const area = editorArea.current;
+      (area.querySelector('.editor-pane:not([hidden]) .cm-content') || area).focus({ preventScroll: true });
+    }
+  }, [authenticated, connection, terminalOnly, terminalExpanded, focusTerminalToggle]);
 
   useEffect(() => {
     if (!dirty.size && !saving.size) return;
@@ -205,7 +229,7 @@ function Workspace({ authenticated, api, checkSession }) {
     drawerClose.current?.focus({ preventScroll: true });
     return () => narrow.removeEventListener('change', onResize);
   }, [drawerOpen]);
-  useEffect(() => () => loading.current?.abort(), []);
+  useEffect(() => () => loading.current?.controller.abort(), []);
 
   useEffect(() => {
     if (restored || !authenticated) return;
@@ -225,7 +249,9 @@ function Workspace({ authenticated, api, checkSession }) {
         if (signal.aborted) return;
       }
       // A pending restore must not replace editors the user has already opened or resurrect a closed one.
-      const available = recovered.filter(({ path }) => !restoreClosed.current.has(path));
+      const foregroundPath = loading.current?.path;
+      if (foregroundPath && snapshot.paths.includes(foregroundPath)) retry.add(foregroundPath);
+      const available = recovered.filter(({ path }) => path !== foregroundPath && !restoreClosed.current.has(path));
       restoreRetry.current = retry;
       setFiles((current) => {
         const byPath = new Map(current.map((file) => [file.path, file]));
@@ -244,13 +270,14 @@ function Workspace({ authenticated, api, checkSession }) {
 
   useLayoutEffect(() => {
     if (!authenticated) return;
-    const paths = files.map((file) => file.path);
+    const paths = files.filter((file) => !file.openError).map((file) => file.path);
+    if (paths.includes(active)) lastRestorable.current = active;
     if (restored) {
-      const retry = [...restoreRetry.current].filter((path) => !restoreClosed.current.has(path));
-      rememberOpenTabs([...paths, ...retry], active ?? (!choseFile.current && retry.includes(snapshot.active) ? snapshot.active : null));
+      const retry = [...restoreRetry.current].filter((path) => !restoreClosed.current.has(path) && !files.some((file) => file.path === path));
+      rememberOpenTabs([...paths, ...retry], lastRestorable.current);
     } else if (choseFile.current) {
       const unresolved = snapshot.paths.filter((path) => !restoreClosed.current.has(path));
-      rememberOpenTabs([...unresolved, ...paths], active);
+      rememberOpenTabs([...unresolved, ...paths], lastRestorable.current);
     }
   }, [authenticated, restored, files, active, snapshot]);
 
@@ -295,6 +322,34 @@ function Workspace({ authenticated, api, checkSession }) {
     if (!authenticated || drawerOpen) hideFilesList();
   }, [authenticated, drawerOpen]);
 
+  useLayoutEffect(() => {
+    if (!authenticated || drawerOpen) return;
+    function terminalShortcut(event) {
+      if (!event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.keyCode === 229 ||
+          (event.code !== 'Backquote' && (event.code || !['`', '~'].includes(event.key)))) return;
+      // Capture before xterm and CodeMirror handle the same key.
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      hideFilesList();
+      if (connection === 'closed') {
+        focusTerminalToggle();
+        return;
+      }
+      if (!event.shiftKey && (terminalOnly || (terminalExpanded && event.target.closest?.('.terminal-panel')))) {
+        focusAfterLayout.current = 'editor';
+        setTerminalOnly(false);
+        setTerminalExpanded(false);
+      } else {
+        if (event.shiftKey) setTerminalOnly(!terminalOnly);
+        else setTerminalExpanded(true);
+        workbench.current.querySelector('.terminal-host .xterm-helper-textarea')?.focus({ preventScroll: true });
+      }
+    }
+    document.addEventListener('keydown', terminalShortcut, true);
+    return () => document.removeEventListener('keydown', terminalShortcut, true);
+  });
+
   useEffect(() => {
     if (!fallbackList) return;
     function outside(event) {
@@ -315,7 +370,7 @@ function Workspace({ authenticated, api, checkSession }) {
   }, [fallbackList]);
 
   function cancelRead() {
-    loading.current?.abort();
+    loading.current?.controller.abort();
     loading.current = null;
     setPending(null);
   }
@@ -351,7 +406,6 @@ function Workspace({ authenticated, api, checkSession }) {
   function selectFile(path, fromTab = false) {
     cancelRead();
     choseFile.current = true;
-    setFileError('');
     setActive(path);
     closeDrawer(false);
     setReveal(fromTab ? { path } : null);
@@ -371,34 +425,47 @@ function Workspace({ authenticated, api, checkSession }) {
     }
   }
 
+  function showOpenedFile(file) {
+    const { path } = file;
+    choseFile.current = true;
+    restoreRetry.current.delete(path);
+    setFiles((old) => {
+      const previous = old.find((entry) => entry.path === path);
+      if (!previous) return [...old, file];
+      return previous.openError ? old.map((entry) => entry === previous ? file : entry) : old;
+    });
+    setActive(path);
+    setReveal(null);
+    closeDrawer(false);
+  }
+
   async function openFile(path) {
-    if (moving.current === path) {
-      setFileError('此文件正在移动。');
-      return;
-    }
-    if (files.some((file) => file.path === path)) {
+    if (files.some((file) => file.path === path && !file.openError)) {
       selectFile(path);
       return;
     }
     if (pending === path) return;
-    loading.current?.abort();
+    if (moving.current === path) {
+      cancelRead();
+      showOpenedFile({ path, openError: '此文件正在移动。' });
+      return;
+    }
+    loading.current?.controller.abort();
     const controller = new AbortController();
-    loading.current = controller;
-    setFileError('');
+    const request = { path, controller };
+    loading.current = request;
     setPending(path);
     try {
       const file = await readFileDetails(api, path, controller.signal);
-      if (controller.signal.aborted) return;
-      choseFile.current = true;
-      restoreRetry.current.delete(path);
-      setFiles((old) => old.some((entry) => entry.path === path) ? old : [...old, file]);
-      setActive(path);
-      setReveal(null);
-      closeDrawer(false);
+      if (!controller.signal.aborted) showOpenedFile(file);
     } catch (error) {
-      if (!controller.signal.aborted) setFileError(error.message);
+      if (!controller.signal.aborted && error.status !== 401) {
+        const message = error.status === 413 && error.message === 'text exceeds the 5 MiB limit'
+          ? '文件超过 5 MiB，无法在编辑器中打开。' : error.message;
+        showOpenedFile({ path, openError: message });
+      }
     } finally {
-      if (loading.current === controller) {
+      if (loading.current === request) {
         loading.current = null;
         setPending(null);
       }
@@ -457,22 +524,20 @@ function Workspace({ authenticated, api, checkSession }) {
   const terminalClosed = connection === 'closed';
   const TerminalIcon = terminalClosed ? RotateCw : terminalExpanded ? ChevronDown : Terminal;
   const terminalAction = terminalClosed ? '新建终端' : terminalExpanded ? '收起终端' : '展开终端';
+  const activeFile = files.find((file) => file.path === active);
   // Leave space for controls and output even when a soft keyboard shrinks the workbench.
   const terminalMinimum = Math.min(isNarrow ? 160 : 128, workHeight * .6);
   const maxEditor = workHeight ? Math.min(72, Math.floor(100 * (workHeight - terminalMinimum) / workHeight)) : 72;
   const visibleEditor = Math.min(editorHeight, maxEditor);
   const saveControl = <div key="save" class="save-slot" ref={setSaveSlot}>
-    {(!active || files.some((file) => file.path === active && file.media)) && <SaveButton disabled />}
+    {(!activeFile || activeFile.media || activeFile.openError) && <SaveButton disabled />}
   </div>;
 
-  return <div class="workspace" hidden={!authenticated}
+  return <div class="workspace" hidden={!authenticated} data-terminal-only={terminalOnly ? '' : undefined}
     style={{ '--tree-width': `${treeWidth}%`, '--editor-height': `${visibleEditor}%` }}>
     <div class="workbench-strip" inert={drawerOpen}>
       <button type="button" class="pane-switch icon-button raised" ref={fileToggle} aria-label="显示文件" title="显示文件"
-        aria-haspopup="dialog" aria-expanded={drawerOpen} aria-controls="file-explorer" onClick={() => {
-          setFileError('');
-          setDrawerOpen(true);
-        }}><FolderOpen aria-hidden="true" /></button>
+        aria-haspopup="dialog" aria-expanded={drawerOpen} aria-controls="file-explorer" onClick={() => setDrawerOpen(true)}><FolderOpen aria-hidden="true" /></button>
       <div class="tab-strip">
         <div class="file-tabs" ref={tabs} tabIndex={-1} role="group" aria-label="文件标签" onFocusIn={(event) => {
           if (event.target.matches(':focus-visible')) revealTab(tabs.current, event.target.closest('.file-tab'));
@@ -492,21 +557,21 @@ function Workspace({ authenticated, api, checkSession }) {
       {!isNarrow && saveControl}
     </div>
     {drawerOpen && <div class="drawer-backdrop" aria-hidden="true" onClick={() => closeDrawer()} />}
-    <Explorer api={api} authenticated={authenticated} openFile={openFile} active={active} pending={pending} fileError={fileError}
-      reveal={authenticated && (!isNarrow || drawerOpen) ? reveal : null} finishReveal={finishReveal}
+    <Explorer api={api} authenticated={authenticated} openFile={openFile} active={active} pending={pending}
+      reveal={authenticated && !terminalOnly && (!isNarrow || drawerOpen) ? reveal : null} finishReveal={finishReveal}
       moveFile={moveFile} canMove={canMove} narrow={isNarrow} drawerOpen={drawerOpen} drawerClose={drawerClose}
-      closeDrawer={closeDrawer} onDrawerKey={onDrawerKey} clearFileError={() => setFileError('')} />
+      closeDrawer={closeDrawer} onDrawerKey={onDrawerKey} />
     {!isNarrow && <Splitter vertical label="文件栏宽度" controls="file-explorer" value={treeWidth} min={15} max={44} onResize={setTreeWidth} />}
     <main class="workbench" ref={workbench} inert={drawerOpen} data-expanded={terminalExpanded ? '' : undefined}>
-      <div class="editor-area" id="editor-area">
+      <div class="editor-area" id="editor-area" ref={editorArea} tabIndex={-1} role="region" aria-label="编辑与预览" hidden={terminalOnly}>
         {!files.length && <div class="editor-empty" role="status">{restored ? '选择一个文件' : '正在恢复文件标签…'}</div>}
-        {files.map((file) => file.media ? <MediaPane key={file.path} file={file} active={authenticated && active === file.path} />
+        {files.map((file) => file.media || file.openError ? <MediaPane key={file.path} file={file} active={authenticated && active === file.path} />
           : <EditorPane key={file.path} file={file} active={active === file.path} api={api}
             onDirty={reportDirty} onSaving={reportSaving} saveSlot={saveSlot} />)}
       </div>
-      <div class="terminal-toggle-slot">
+      <div class="terminal-toggle-slot" hidden={terminalOnly}>
         <button type="button" class="terminal-toggle icon-button" ref={terminalToggle}
-          aria-label={terminalAction} title={terminalAction}
+          aria-label={terminalAction} title={`${terminalAction} · Ctrl+反引号聚焦/收起 · Ctrl+Shift+反引号铺满/还原`}
           aria-expanded={terminalClosed ? undefined : terminalExpanded} aria-controls="terminal-panel" onClick={(event) => {
             event.currentTarget.focus({ preventScroll: true });
             if (terminalClosed) {
@@ -517,8 +582,8 @@ function Workspace({ authenticated, api, checkSession }) {
           <span class="terminal-toggle-hit" aria-hidden="true"><TerminalIcon /></span>
         </button>
       </div>
-      {terminalExpanded && <Splitter label="编辑区高度" controls="editor-area" value={visibleEditor} min={25} max={maxEditor} onResize={setEditorHeight} />}
-      {authenticated && <TerminalPane compact={!terminalExpanded} narrow={isNarrow} connection={connection} attempt={attempt}
+      {terminalExpanded && !terminalOnly && <Splitter label="编辑区高度" controls="editor-area" value={visibleEditor} min={25} max={maxEditor} onResize={setEditorHeight} />}
+      {authenticated && <TerminalPane compact={!terminalExpanded && !terminalOnly} narrow={isNarrow} connection={connection} attempt={attempt}
         setConnection={setConnection} onDisconnect={checkSession} onLeaveInput={focusTerminalToggle} />}
     </main>
   </div>;
