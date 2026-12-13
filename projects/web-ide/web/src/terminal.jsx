@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Terminal } from '@xterm/xterm';
-import { ZoomIn, ZoomOut } from 'lucide-preact';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { revealHorizontalItem, watchHorizontalEdges } from './horizontal-scroll.js';
@@ -81,7 +80,11 @@ export function TerminalPane({ compact, narrow, connection, attempt, setConnecti
     terminal.textarea?.setAttribute('aria-label', '终端输入');
     terminal.textarea?.setAttribute('aria-describedby', 'terminal-keyboard-hint');
     let escapeAt = -Infinity;
+    let unidentifiedKey = false;
+    const textarea = terminal.textarea;
+    const clearKey = () => { unidentifiedKey = false; };
     terminal.attachCustomKeyEventHandler((event) => {
+      unidentifiedKey = event.type === 'keydown' && event.key === 'Unidentified' && event.keyCode === 0 && !event.isComposing;
       if (event.type !== 'keydown') return true;
       const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing;
       const leave = plain && event.key === 'Tab' && event.timeStamp - escapeAt < 2000;
@@ -92,6 +95,17 @@ export function TerminalPane({ compact, narrow, connection, attempt, setConnecti
       onLeaveInput();
       return false;
     });
+    function acceptSoftText(event) {
+      // xterm 6.0 drops composed DOM input events after an unidentified keydown, even for plain text.
+      // Do not mirror normal keys or IME commits: xterm already handles those.
+      const fallback = unidentifiedKey && event.composed && event.inputType === 'insertText' && !event.isComposing;
+      clearKey();
+      if (fallback && matchMedia('(pointer: coarse)').matches && event.data && !/[\x00-\x1f\x7f-\x9f]/.test(event.data)) {
+        terminal.input(event.data, true);
+      }
+    }
+    textarea?.addEventListener('input', acceptSoftText);
+    for (const type of ['blur', 'compositionstart', 'compositionend']) textarea?.addEventListener(type, clearKey);
     const updateTheme = () => { terminal.options.theme = terminalTheme(hostElement, scheme.matches); };
     scheme.addEventListener('change', updateTheme);
     let socket;
@@ -182,6 +196,7 @@ export function TerminalPane({ compact, narrow, connection, attempt, setConnecti
       scheduleFit();
     };
     const input = terminal.onData((data) => {
+      clearKey();
       if (ctrlLatch.current) {
         setControl(false);
         if (/^[a-z]$/i.test(data)) data = String.fromCharCode(data.toUpperCase().charCodeAt(0) & 31);
@@ -206,6 +221,8 @@ export function TerminalPane({ compact, narrow, connection, attempt, setConnecti
         socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
         socket.close();
       }
+      textarea?.removeEventListener('input', acceptSoftText);
+      for (const type of ['blur', 'compositionstart', 'compositionend']) textarea?.removeEventListener(type, clearKey);
       input.dispose();
       binary.dispose();
       render.dispose();
@@ -233,7 +250,7 @@ export function TerminalPane({ compact, narrow, connection, attempt, setConnecti
     <p id="terminal-keyboard-hint" class="visually-hidden">按 Esc 后再按 Tab 可返回终端按钮。</p>
     <div class="terminal-host" ref={host} data-compact={compact ? '' : undefined} onClick={(event) => {
       // Focus in the tap gesture itself, not in a timer after WebKit has lost user activation.
-      if (narrow && connection === 'open' && event.target.closest('.xterm-screen') &&
+      if ((narrow || matchMedia('(pointer: coarse)').matches) && connection === 'open' && event.target.closest('.xterm-screen') &&
           document.activeElement !== term.current?.textarea && !term.current?.hasSelection()) term.current?.focus();
     }} />
     <div class="terminal-controls" hidden={compact}>
@@ -243,12 +260,10 @@ export function TerminalPane({ compact, narrow, connection, attempt, setConnecti
         {connection === 'open' && ['Esc', 'Tab', 'Ctrl', '←', '↑', '↓', '→', '|', '/'].map((key) =>
           <button key={key} type="button" class="raised" aria-label={keyLabels[key] || key} aria-pressed={key === 'Ctrl' ? ctrl : undefined}
             onMouseDown={(event) => event.preventDefault()} onClick={() => keyPress(key)}>{key}</button>)}
-        <div class="terminal-font" role="group" aria-label="终端字号">
-          <button type="button" class="raised icon-button" aria-label="缩小终端字号" title="缩小终端字号" disabled={mobileFont <= minFont}
-            onMouseDown={(event) => event.preventDefault()} onClick={() => setMobileFont((size) => Math.max(minFont, size - 1))}><ZoomOut aria-hidden="true" /></button>
-          <button type="button" class="raised icon-button" aria-label="放大终端字号" title="放大终端字号" disabled={mobileFont >= maxFont}
-            onMouseDown={(event) => event.preventDefault()} onClick={() => setMobileFont((size) => Math.min(maxFont, size + 1))}><ZoomIn aria-hidden="true" /></button>
-        </div>
+        <button type="button" class="raised" aria-label="缩小终端字号" title="缩小终端字号" disabled={mobileFont <= minFont}
+          onMouseDown={(event) => event.preventDefault()} onClick={() => setMobileFont((size) => Math.max(minFont, size - 1))}>−</button>
+        <button type="button" class="raised" aria-label="放大终端字号" title="放大终端字号" disabled={mobileFont >= maxFont}
+          onMouseDown={(event) => event.preventDefault()} onClick={() => setMobileFont((size) => Math.min(maxFont, size + 1))}>+</button>
       </div>
     </div>
   </section>;

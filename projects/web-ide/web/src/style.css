@@ -645,6 +645,11 @@ button.terminal-toggle:is(:hover, :active) { background: var(--rail); color: var
 .terminal-host .xterm .xterm-viewport,
 .terminal-host .xterm .composition-view { color: inherit; background: var(--rail); }
 .terminal-controls { display: none; flex: none; padding: .2rem .3rem; }
+/* Prioritize visible PTY rows over secondary controls when a soft keyboard leaves very little room. */
+:root[data-short-keyboard] .workbench:has(.terminal-host:focus-within) :is(.terminal-controls, .splitter) { display: none; }
+:root[data-short-keyboard] .workbench[data-expanded]:has(.terminal-host:focus-within) .editor-area {
+  flex-basis: min(var(--editor-height), max(0px, calc(100% - 3.5rem)));
+}
 .aux-keys {
   --edge-fade: 1.125rem;
   display: flex;
@@ -657,7 +662,6 @@ button.terminal-toggle:is(:hover, :active) { background: var(--rail); color: var
 }
 .aux-keys::-webkit-scrollbar { display: none; }
 .aux-keys button { flex: none; font-family: var(--mono); }
-.terminal-font { display: flex; flex: none; align-items: center; gap: .25rem; padding-inline-start: .25rem; }
 
 @media (pointer: coarse), (max-width: 48rem) {
   :root { --control-size: 2.75rem; touch-action: manipulation; }

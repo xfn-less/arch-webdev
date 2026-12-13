@@ -61,17 +61,19 @@ function useKeyboardViewport() {
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
-    const narrow = matchMedia(narrowWorkspace);
+    const mobile = matchMedia(`(pointer: coarse), ${narrowWorkspace}`);
     const root = document.documentElement;
     function clear() {
       root.style.removeProperty('--keyboard-height');
       root.style.removeProperty('--keyboard-top');
+      root.removeAttribute('data-short-keyboard');
     }
     function update() {
-      // Apply keyboard size and pan together, but never chase a pinch-zoomed viewport.
-      if (narrow.matches && Math.abs(viewport.scale - 1) < 0.01 && root.clientHeight - viewport.height > 100) {
+      // A phone in landscape can use the desktop layout but still has a soft keyboard.
+      if (mobile.matches && Math.abs(viewport.scale - 1) < 0.01 && root.clientHeight - viewport.height > 100) {
         root.style.setProperty('--keyboard-height', `${viewport.height}px`);
         root.style.setProperty('--keyboard-top', `${Math.max(0, viewport.offsetTop)}px`);
+        root.toggleAttribute('data-short-keyboard', viewport.height < 180);
       } else clear();
     }
     update();
